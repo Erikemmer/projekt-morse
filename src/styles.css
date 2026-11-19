@@ -1847,8 +1847,8 @@ a.menu-item {
  * Training/Tastenfeld) -- nur mit einer eigenen Groesse fuer Textnamen statt
  * eines einzelnen Zeichens.
  *
- * **32 px, nicht `--tap` (44 px).** Sieben Ziele zu je 44 px sprengten den
- * Screen (siehe Kommentar an `.theme-picker`); 32 px haelt WCAG 2.5.8 (AA,
+ * **28 px, nicht `--tap` (44 px).** Sieben Ziele zu je 44 px sprengten den
+ * Screen (siehe Kommentar an `.theme-picker`); 28 px haelt WCAG 2.5.8 (AA,
  * 24 x 24 CSS-Pixel) sicher ein, nur nicht die strengere AAA-Empfehlung aus
  * 2.5.5, die `--tap` sonst ueberall in dieser App traegt. Eine dokumentierte
  * Ausnahme fuer eine dichte Werkzeugleiste, keine neue Regel.

@@ -635,6 +635,10 @@ Words und Send ohne Tastenfeld, Wachstumsmeldung und Sitzungsende passen jetzt b
 Höhe. Offen bleibt: unter etwa 630 px sichtbarer Höhe; Progress, Settings und About scrollen als
 Leseseiten weiter (Settings: siehe (d)).
 
+**Nachtrag Runde R9 (19.11.2026):** (g) ist für Linkzeilen (Tippfläche 44 px) und Tabellenköpfe
+(12 px) behoben, (h) ebenfalls. Aus (g) offen bleibt nur der sichtbare Scroll-Hinweis für breite
+Tabellen.
+
 Gemessen headless (System-Chrome, Viewport-Emulation) über 35 App-Zustände × 5 Viewports und
 18 Lese-Seiten × 6 Viewports. Horizontales Überlaufen gibt es nach R6 nirgends mehr. Offen ist,
 was eine Gestaltungs- oder Produktentscheidung braucht:
