@@ -38,7 +38,7 @@ import { useEffect, useRef } from 'react';
 import type { SendAttempt, SendDeviationKind, SendSessionState } from '../engine/sendSession';
 import { sentToday } from '../engine/sendSession';
 import { Pattern, spellPattern } from './Pattern';
-import { isBrowserChord } from './keyChord';
+import { focusIsOutsideExercise, isBrowserChord } from './keyChord';
 import { Mark } from './Mark';
 
 export function Send({
@@ -507,6 +507,9 @@ export function useSendKeyboard({
       if (isBrowserChord(event)) return;
 
       if (event.key === 'Enter') {
+        // Enter auf dem Menue-Knopf oder einem Link gehoert diesem Element.
+        // Die Leertaste bleibt dagegen ueberall die Morsetaste (Ruling #105).
+        if (focusIsOutsideExercise(event.target)) return;
         if (!advanceEnabled) return;
         event.preventDefault();
         handlers.current.onAdvance();

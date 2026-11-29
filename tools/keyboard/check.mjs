@@ -728,6 +728,50 @@ const CASES = [
       );
     },
   },
+
+  // ---- Fokus ausserhalb der Uebung (Qualitaetsrunde, W6) ------------------
+  //
+  // Vorher: die Handler am Fenster nahmen Enter auch dann, wenn der Fokus auf
+  // dem Menue-Knopf oder auf "Skip" stand -- der Modus reagierte, das
+  // fokussierte Element nicht. Hier bewusst `page.keyboard.press` statt `tap`:
+  // geprueft wird gerade die *native* Aktivierung durch den Browser.
+  {
+    id: 'F1',
+    name: 'Wort-Modus, ready: Enter auf „Menu" öffnet das Menü und spielt nichts (W6)',
+    seed: progress({ characters: WORD_LETTERS }),
+    async run(page) {
+      await toWordReady(page);
+      await page.getByRole('button', { name: 'Menu' }).focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.menu', { timeout: 3000 });
+    },
+  },
+  {
+    id: 'F2',
+    name: 'Lernkarte: Enter auf „Skip" überspringt, statt die Karte zu spielen (W6)',
+    seed: FIRST_RUN,
+    async run(page) {
+      await page.getByRole('button', { name: 'Skip intro' }).click();
+      await page.waitForSelector('.pattern-row', { timeout: 20000 });
+      await page.getByRole('button', { name: 'Skip', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.learn-char', { state: 'detached', timeout: 3000 });
+    },
+  },
+  {
+    id: 'F3',
+    name: 'Sende-Modus, feedback: Enter auf „Menu" öffnet das Menü, statt weiterzuschalten (W6)',
+    seed: progress({ characters: WORD_LETTERS }),
+    async run(page) {
+      await toSendReady(page);
+      await tap(page, '.');
+      await page.getByRole('button', { name: 'Done' }).click();
+      await waitPhase(sendPhase, page, 'feedback', 3000);
+      await page.getByRole('button', { name: 'Menu' }).focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.menu', { timeout: 3000 });
+    },
+  },
 ];
 
 // --- Ablauf ----------------------------------------------------------------

@@ -17,7 +17,7 @@ import {
   type LearnState,
 } from '../engine/learn';
 import { Pattern } from './Pattern';
-import { isBrowserChord } from './keyChord';
+import { focusIsOutsideExercise, isBrowserChord } from './keyChord';
 import { Mark } from './Mark';
 import { KEYPAD_LAYOUT, KEYPAD_ROW_BREAK, usesKeypad } from './keypad';
 
@@ -86,7 +86,7 @@ export function Learn({
 
       {onSkip !== undefined && (
         <div className="learn-skip">
-          <button type="button" className="skip" onClick={onSkip}>
+          <button type="button" className="skip" data-native-keys onClick={onSkip}>
             Skip
           </button>
         </div>
@@ -166,6 +166,9 @@ export function useLearnKeyboard({
       const current = handlers.current;
       if (current.state === null) return;
       const isSpace = event.key === ' ' || event.key === 'Spacebar';
+      // Enter und Leertaste auf "Skip", dem Menue-Knopf oder einem Link
+      // gehoeren diesem Element, nicht der Karte (keyChord.ts).
+      if ((event.key === 'Enter' || isSpace) && focusIsOutsideExercise(event.target)) return;
 
       /*
        * Zeichen-Anschlaege zuerst: in 'echo-ready' und 'echo-listening' tat

@@ -52,7 +52,7 @@ import {
   type WordSessionState,
 } from '../engine/wordSession';
 import { KEYPAD_LAYOUT, KEYPAD_ROW_BREAK, usesKeypad } from './keypad';
-import { isBrowserChord } from './keyChord';
+import { focusIsOutsideExercise, isBrowserChord } from './keyChord';
 import { Mark } from './Mark';
 
 export function Words({
@@ -493,6 +493,9 @@ export function useWordKeyboard({
       if (isBrowserChord(event)) return;
       const current = handlers.current;
       const isSpace = event.key === ' ' || event.key === 'Spacebar';
+      // Enter und Leertaste auf dem Menue-Knopf oder einem Link gehoeren
+      // diesem Element, nicht dem Modus (keyChord.ts).
+      if ((event.key === 'Enter' || isSpace) && focusIsOutsideExercise(event.target)) return;
 
       if (current.phase === 'feedback') {
         if (event.key === 'Enter' || isSpace) {

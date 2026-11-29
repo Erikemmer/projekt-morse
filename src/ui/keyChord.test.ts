@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isBrowserChord } from './keyChord';
+import { focusIsOutsideExercise, isBrowserChord, OUTSIDE_EXERCISE_SELECTOR } from './keyChord';
 
 /** Ein Anschlag ohne jede Modifikator-Taste. */
 const plain = { ctrlKey: false, metaKey: false };
@@ -35,5 +35,33 @@ describe('isBrowserChord', () => {
 
   it('filtert AltGr weiter, weil es auf Windows Ctrl+Alt ist', () => {
     expect(isBrowserChord({ ctrlKey: true, metaKey: false })).toBe(true);
+  });
+});
+
+describe('focusIsOutsideExercise', () => {
+  /** Ein Ziel, das auf genau diese Selektoren "ja" sagt -- wie ein Element im DOM. */
+  const targetMatching = (...matching: string[]) => ({
+    closest: (selector: string) =>
+      selector.split(', ').some((part) => matching.includes(part)) ? {} : null,
+  });
+
+  it('erkennt den Menue-Knopf im Kopf', () => {
+    expect(focusIsOutsideExercise(targetMatching('header button'))).toBe(true);
+  });
+
+  it('erkennt Links, die Schiene, die Fusszeile und markierte Knoepfe', () => {
+    for (const part of OUTSIDE_EXERCISE_SELECTOR.split(', ')) {
+      expect(focusIsOutsideExercise(targetMatching(part))).toBe(true);
+    }
+  });
+
+  it('laesst die Knoepfe der Uebung beim Handler (Play-Kreis, Antworttaste)', () => {
+    expect(focusIsOutsideExercise(targetMatching())).toBe(false);
+  });
+
+  it('kommt mit einem Ziel ohne DOM-Methoden zurecht (window, null)', () => {
+    expect(focusIsOutsideExercise(null)).toBe(false);
+    expect(focusIsOutsideExercise({})).toBe(false);
+    expect(focusIsOutsideExercise('text')).toBe(false);
   });
 });

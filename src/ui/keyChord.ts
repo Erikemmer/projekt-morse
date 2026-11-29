@@ -46,3 +46,38 @@ export interface KeyChordFlags {
 export function isBrowserChord(event: KeyChordFlags): boolean {
   return event.ctrlKey || event.metaKey;
 }
+
+/**
+ * Ob der Fokus auf einem Bedienelement **ausserhalb der Uebung** steht --
+ * dann gehoeren Enter und Leertaste diesem Element, nicht dem Modus.
+ *
+ * Die Tastatur-Handler der Modi haengen am Fenster und deuten Enter und
+ * Leertaste als "abspielen", "abschicken" oder "weiter". Stand der Fokus auf
+ * dem Menue-Knopf, einem Eintrag der Schiene oder "Skip", loeste die Taste
+ * deshalb die Aktion des Modus aus statt des fokussierten Elements: per
+ * Tastatur liess sich das Menue aus einer Uebung heraus nicht oeffnen
+ * (WCAG 2.1.1; Qualitaetsrunde, Befund W6).
+ *
+ * "Ausserhalb" ist bewusst eng gefasst: Links, Knoepfe in Kopf-, Navigations-
+ * und Fusszeile sowie alles mit `data-native-keys`. Die Knoepfe der Uebung
+ * selbst (Play-Kreis, Antworttasten, "Next") bleiben beim Handler -- dort
+ * tippt jemand mit der Maus einen Buchstaben und schickt mit Enter ab, und
+ * der Fokus auf der Buchstabentaste darf daraus keinen zweiten Buchstaben
+ * machen.
+ *
+ * Nimmt nur, was es braucht (`closest`), damit die Regel ohne DOM pruefbar
+ * bleibt.
+ */
+export interface KeyTarget {
+  closest(selector: string): unknown;
+}
+
+export const OUTSIDE_EXERCISE_SELECTOR =
+  'a[href], header button, nav button, footer button, [data-native-keys]';
+
+export function focusIsOutsideExercise(target: unknown): boolean {
+  if (typeof target !== 'object' || target === null) return false;
+  const closest = (target as Partial<KeyTarget>).closest;
+  if (typeof closest !== 'function') return false;
+  return closest.call(target, OUTSIDE_EXERCISE_SELECTOR) !== null;
+}
