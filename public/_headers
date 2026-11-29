@@ -12,3 +12,12 @@
 # Vorschau-Adresse) erreichbar. Indexiert werden soll nur morse-lab.com.
 https://:project.pages.dev/*
   X-Robots-Tag: noindex
+
+# Fuer alles: Dateien werden als das ausgeliefert, was sie sind (kein Raten des
+# Browsers am Inhalt), und fremde Seiten erfahren beim Klick auf einen Link nur
+# die Herkunft, nicht den Pfad. Beide Zeilen aendern nichts am Verhalten der
+# Seite. Eine Content-Security-Policy und ein Einbettungsverbot stehen bewusst
+# noch nicht hier -- beides ist eine Entscheidung (docs/qualitaetsrunde.md, S3).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
