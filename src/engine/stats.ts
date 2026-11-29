@@ -20,7 +20,7 @@
  * von vor drei Wochen.
  */
 
-import { CHARACTER_WPM, STARTING_CHARACTERS, STARTING_EFFECTIVE_WPM } from './settings';
+import { CHARACTER_ORDER, CHARACTER_WPM, STARTING_CHARACTERS, STARTING_EFFECTIVE_WPM } from './settings';
 import { emptyStreak, parseStreak, type Streak } from './streak';
 
 /** Wie viele Reaktionszeiten je Zeichen aufgehoben werden. */
@@ -306,6 +306,10 @@ export interface RecordOptions {
  * zu verteilen waere eine erfundene Zahl, und sie waere sofort im Umlauf --
  * "langsames Zeichen" (engine/drill.ts) und die Gewichtung nach Schwaeche
  * (engine/selection.ts) lesen genau diese Reihe (CLAUDE.md 2.6).
+ *
+ * Eine **nicht endliche** Zeit (NaN, unendlich) zaehlt wie `null`: sie ist
+ * keine Messung. In der Reihe wuerde sie den Median zu NaN machen und damit
+ * die Gewichtung des Zeichens lahmlegen.
  */
 export function recordAttempt(
   progress: Progress,
@@ -320,7 +324,7 @@ export function recordAttempt(
   const day = dayFor(progress, today);
 
   const recentReactions =
-    correct && reactionSeconds !== null
+    correct && reactionSeconds !== null && Number.isFinite(reactionSeconds)
       ? [...previous.recentReactions, Math.max(0, reactionSeconds)].slice(-RECENT_SAMPLES)
       : previous.recentReactions;
 
@@ -465,16 +469,19 @@ export function medianReaction(record: CharacterRecord): number | null {
  * Alles, was nicht plausibel ist, wird auf den Default gezogen statt geworfen:
  * ein kaputter oder aelterer Eintrag darf hoechstens seine eigene Statistik
  * kosten, nie die ganze Sitzung (CLAUDE.md 4: Persistenz verliert keine
- * Nutzerdaten).
+ * Nutzerdaten). Das gilt auch fuer `characters` selbst: ist nur dieses Feld
+ * unbrauchbar, faengt die Statistik je Zeichen leer an -- Zeichensatz, Tempo,
+ * Streak und alles andere bleiben stehen.
  */
 export function parseProgress(raw: unknown): Progress {
   if (typeof raw !== 'object' || raw === null) return emptyProgress();
 
-  const source = (raw as { characters?: unknown }).characters;
-  if (typeof source !== 'object' || source === null) return emptyProgress();
+  const rawCharacters = (raw as { characters?: unknown }).characters;
+  const source = typeof rawCharacters === 'object' && rawCharacters !== null ? rawCharacters : {};
 
   const characters: Record<string, CharacterRecord> = {};
   for (const [char, value] of Object.entries(source as Record<string, unknown>)) {
+    if (!isCharacterKey(char)) continue;
     if (typeof value !== 'object' || value === null) continue;
     const entry = value as Partial<CharacterRecord>;
 
@@ -491,16 +498,10 @@ export function parseProgress(raw: unknown): Progress {
   }
 
   // Additive Felder: ein Stand von vor dieser Regel hat sie nicht -- Defaults,
-  // kein Verwerfen. Ein aktiver Satz, der den Start-Zeichensatz nicht enthaelt,
-  // waere kein gewachsener Stand, sondern ein kaputter: dann lieber der Default.
-  const rawActive = (raw as { activeCharacters?: unknown }).activeCharacters;
-  const active = Array.isArray(rawActive)
-    ? rawActive.filter((c): c is string => typeof c === 'string' && c.length === 1)
-    : [];
-  const activeCharacters =
-    active.length >= STARTING_CHARACTERS.length && new Set(active).size === active.length
-      ? active
-      : [...STARTING_CHARACTERS];
+  // kein Verwerfen.
+  const activeCharacters = parseActiveCharacters(
+    (raw as { activeCharacters?: unknown }).activeCharacters,
+  );
 
   const rawAnswers = (raw as { recentAnswers?: unknown }).recentAnswers;
   const recentAnswers = Array.isArray(rawAnswers)
@@ -539,6 +540,44 @@ export function parseProgress(raw: unknown): Progress {
 }
 
 /**
+ * Ob ein Schluessel der Zeichen-Tabellen wirklich ein Zeichen ist.
+ *
+ * Geschrieben werden dort nur einzelne Zeichen. Alles andere ist Muell --
+ * und `__proto__` mehr als das: als Schluessel zugewiesen, ersetzte es den
+ * Prototyp der Tabelle, und jedes nie geuebte Zeichen erbte fremde Zahlen.
+ */
+function isCharacterKey(key: string): boolean {
+  return key.length === 1;
+}
+
+/**
+ * Der aktive Zeichensatz aus unbekannten Daten.
+ *
+ * Behalten wird, was die Reihe kennt (CHARACTER_ORDER, Kleinbuchstaben als
+ * ihr Grossbuchstabe), jedes Zeichen einmal, in der gespeicherten Reihenfolge.
+ * Ein Fremdzeichen waere eine stumme Abfrage, die niemand richtig beantworten
+ * kann; eine Dublette ist ein Schreibfehler und kein Grund, einen gewachsenen
+ * Satz auf den Anfang zurueckzuwerfen (CLAUDE.md 4).
+ *
+ * Der Start-Zeichensatz gehoert immer dazu. Fehlt etwas davon, steht er
+ * vollstaendig vorn und der Rest dahinter -- so, wie ein gewachsener Satz
+ * auch entstanden waere.
+ */
+function parseActiveCharacters(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...STARTING_CHARACTERS];
+
+  const known = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const char = entry.toUpperCase();
+    if (CHARACTER_ORDER.includes(char)) known.add(char);
+  }
+
+  if (STARTING_CHARACTERS.every((char) => known.has(char))) return [...known];
+  return [...STARTING_CHARACTERS, ...[...known].filter((char) => !STARTING_CHARACTERS.includes(char))];
+}
+
+/**
  * Die Sende-Statistik aus unbekannten Daten -- additiv mit Default `{}`
  * (Ruling #90, Teil F.17). Ein Stand von vor diesem Feld kennt es nicht, und
  * das ist kein Fehler, sondern noch nie gesendet.
@@ -548,6 +587,7 @@ function parseSendCharacters(raw: unknown): Record<string, SendCharacterRecord> 
 
   const result: Record<string, SendCharacterRecord> = {};
   for (const [char, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isCharacterKey(char)) continue;
     if (typeof value !== 'object' || value === null) continue;
     const entry = value as Partial<SendCharacterRecord>;
 
