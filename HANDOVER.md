@@ -1,3 +1,27 @@
+# Übergabe — Stand nach Runde R9 (kleine Runde: Tippziele, Tabellenköpfe)
+
+**Stand:** Branch `claude/kleine-runde-r9` (von `main` = `d684029`, R8 live). Owner-Auftrag
+19.11.2026. Nicht deployt.
+
+**Umgesetzt:**
+- **Guides-Übersicht (EN/DE), `tools/learn/learn.css`:** die sechs Linkzeilen (28 px hoch) haben
+  eine unsichtbare Tippfläche von 44 px (`::after`). Damit sich die Flächen nicht überlappen,
+  stehen die Einträge des Hubs 16 statt 8 px auseinander — die einzige sichtbare Änderung.
+- **Tabellenköpfe der Lernseiten:** 11 → 12 px (wie die Eyebrow der App).
+- **Kommentar an `.theme-option`** (`src/styles.css`): nannte 32 px, der Code hat 28. Nur Text.
+
+**Gemessen** (headless Chrome, 320/375/1280 px Breite, EN-Hub): Tippfläche 44 px je Link, keine
+Überlappung, Treffer 8 px über dem Link landet auf dem Link; kein seitliches Überlaufen auf Hub
+und Alphabet-Seite. `npm test` 505 grün, `npm run build` grün.
+
+**Fable-Abnahme offen:** größerer Abstand der Hub-Einträge, 12-px-Tabellenköpfe.
+
+**Offen:** sichtbarer Scroll-Hinweis für breite Tabellen (neues Design), Querformat, Settings,
+sehr niedrige Bildschirme — siehe FINDINGS #24. **Nicht geprüft:** echte Geräte, Safari/iOS,
+der DE-Hub einzeln (gleiche CSS-Regel).
+
+---
+
 # Übergabe — Stand nach Runde R8 (Ansichten ohne Tastenfeld)
 
 **Stand:** Branch `claude/ansichten-ohne-tastenfeld` (von `main` = `7915f9d`, R7 live).

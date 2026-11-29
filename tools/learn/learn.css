@@ -248,6 +248,25 @@ address {
   color: var(--amber-deep);
 }
 
+/* Tippziel (FINDINGS #24g): die Linkzeile ist 28 px hoch, die Flaeche reicht
+ * unsichtbar auf 44 px. Damit sich die Flaechen zweier Eintraege auch dort
+ * nicht ueberlappen, wo die Beschreibung in eine Zeile passt, stehen die
+ * Eintraege des Hubs 16 statt 8 px auseinander. */
+[data-page='hub'] .article li {
+  margin-bottom: 16px;
+}
+
+[data-page='hub'] .article li a {
+  display: inline-block;
+  position: relative;
+}
+
+[data-page='hub'] .article li a::after {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
+}
+
 .article ul {
   margin: 0 0 24px;
   padding-left: 24px;
@@ -286,7 +305,9 @@ table {
 th {
   padding: 8px 12px 8px 0;
   border-bottom: var(--hairline);
-  font-size: 11px;
+  /* 12 wie die Eyebrow der App; 11 war die kleinste Schrift der Seite
+   * (FINDINGS #24g). */
+  font-size: 12px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.18em;
