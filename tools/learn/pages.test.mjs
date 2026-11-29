@@ -88,6 +88,32 @@ describe('parseFrontmatter', () => {
       /kein ISO-Datum/,
     );
   });
+
+  it('verlangt ein Datum, das es im Kalender gibt', () => {
+    for (const datum of ['2026-13-99', '2026-02-30', '2026-00-10', '2025-02-29']) {
+      expect(() => parseFrontmatter(FRONTMATTER.replace('2026-09-02', datum)), datum).toThrow(
+        /datePublished ist kein Kalenderdatum/,
+      );
+    }
+    // Schalttag: 2028 gibt es ihn.
+    expect(parseFrontmatter(FRONTMATTER.replace('2026-09-02', '2028-02-29')).meta.datePublished).toBe(
+      '2028-02-29',
+    );
+  });
+
+  it('verlangt Slugs aus Kleinbuchstaben, Ziffern und Bindestrich', () => {
+    // Der Slug wird zum Pfad und steht unmaskiert in href -- alles andere ist ein Tippfehler.
+    for (const slug of ['Demo', 'de mo', '../demo', 'demo/x', 'demo"x', 'démo']) {
+      expect(() => parseFrontmatter(FRONTMATTER.replace('slug: demo', `slug: ${slug}`), 'x.md'), slug).toThrow(
+        /x\.md: slug .* nur a–z, 0–9 und Bindestrich/,
+      );
+    }
+    expect(() => parseFrontmatter(FRONTMATTER.replace('pair: vorlage', 'pair: Vor_lage'), 'x.md')).toThrow(
+      /x\.md: pair "Vor_lage".* nur a–z, 0–9 und Bindestrich/,
+    );
+    const ok = FRONTMATTER.replace('slug: demo', 'slug: koch-method-2');
+    expect(parseFrontmatter(ok).meta.slug).toBe('koch-method-2');
+  });
 });
 
 describe('Adressen', () => {
@@ -199,6 +225,24 @@ describe('Morse-Muster für Screenreader (B2, Finding #5)', () => {
     expect(html).not.toContain('visually-hidden');
     expect(html).toContain('1 unit · ');
     expect(html).toContain('<code>·</code>');
+  });
+
+  it('maskiert Zeichen, die direkt an einem Muster hängen', () => {
+    // Der Text neben dem Muster stammt aus dem Markdown und ging frueher roh ins HTML.
+    expect(render('Zeichen a&b·− hier.')).toContain(`Zeichen ${hidden('a&amp;b·−', 'a&amp;bdit dah')} hier`);
+    expect(render('Klammer (x>··) hier.')).toContain(
+      `Klammer ${hidden('(x&gt;··)', '(x&gt;dit dit)')} hier`,
+    );
+    expect(render('Danach ··>x hier.')).toContain(`Danach ${hidden('··&gt;x', 'dit dit&gt;x')} hier`);
+    expect(render('Zitat "··−" hier.')).toContain(
+      `Zitat ${hidden('&quot;··−&quot;', '&quot;dit dit dah&quot;')} hier`,
+    );
+  });
+
+  it('maskiert dabei wie der Text daneben: eine fertige Entität bleibt, was sie ist', () => {
+    expect(render('Vorher &amp;·− und a &amp; b.')).toContain(
+      `Vorher ${hidden('&amp;·−', '&amp;dit dah')} und a &amp; b.`,
+    );
   });
 
   it('ändert nichts an Seiten ohne Muster', () => {
