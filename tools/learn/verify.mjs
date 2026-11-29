@@ -184,10 +184,14 @@ async function main() {
       check(head.ogUrl === canonical, `${page.path}: og:url ≠ canonical`),
       check(Boolean(head.ogImage), `${page.path}: og:image fehlt`),
       check(Boolean(head.ogLocale), `${page.path}: og:locale fehlt`),
-      check(
-        await exists(head.ogImage.replace(SITE, '')),
-        `${page.path}: og:image ${head.ogImage} liegt nicht in dist/`,
-      ),
+      // Fehlt das Tag, ist das schon oben gemeldet -- hier dann nicht noch
+      // nach einer Datei ohne Namen suchen (das war ein TypeError statt einer
+      // lesbaren Zeile).
+      head.ogImage === undefined ||
+        check(
+          await exists(head.ogImage.replace(SITE, '')),
+          `${page.path}: og:image ${head.ogImage} liegt nicht in dist/`,
+        ),
     ].every(Boolean);
 
     let okLd = false;
@@ -402,9 +406,14 @@ async function main() {
     if (assets && assets[1]) {
       check(!assets[1].includes('/learn/'), 'sw.js: die Asset-Liste nennt Learn-Dateien');
     }
+    // Frueher gab es eine Ausnahme fuer die Learn-Pfade; seit der
+    // Qualitaetsrunde (W2) ist es umgekehrt: nur die App-Shell selbst landet
+    // unter '/', alles andere unter seiner eigenen Adresse. Das Verhalten
+    // prueft `tools/site/sw.test.mjs`; hier nur, dass die Regel im
+    // ausgelieferten Worker steht.
     check(
-      sw.includes('LEARN_PREFIXES') || sw.includes('isLearnPath'),
-      'sw.js: keine Ausnahme für die Learn-Pfade in der Navigationsbehandlung',
+      sw.includes('APP_SHELL_PATHS'),
+      'sw.js: die Navigationsbehandlung trennt die App-Shell nicht von den übrigen Seiten',
     );
   }
 
