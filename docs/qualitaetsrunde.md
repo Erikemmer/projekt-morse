@@ -203,3 +203,139 @@ Eine Sitzung mit dem fast leeren Stand → der über Monate gewachsene Kontostan
 - Ob die erste Lernkarte nach einem Neuladen ohne Nutzergeste spielt und der Browser das stumm schluckt (`src/ui/App.tsx:706-728`).
 - Mit welcher Node-Version Cloudflare baut.
 - Ob `verify:amber` und `verify:keyboard` mit dem aktuellen Stand grün sind (brauchen einen Browser).
+
+---
+
+# Teil 2 — Abschluss
+
+## Stand nachher
+
+| Prüfung | Vorher | Nachher |
+|---|---|---|
+| `npm test` | 19 Dateien, 505 Tests | 31 Dateien, 733 Tests, alle grün |
+| `npm run build` | grün | grün |
+| `npm audit` | 5 Meldungen | 3 Meldungen (alle in `vitest`/`tinypool`, nur per Major-Sprung behebbar) |
+| `npm audit --omit=dev` | 0 | 0 |
+| `verify:keyboard` (Browser) | 25 Fälle | 28 Fälle, alle grün |
+| `verify:amber` (Browser) | nicht gelaufen | 39 Ansichten, grün |
+| `verify:contrast` | grün | grün |
+| Bundle (JS) | 242,0 kB (gzip 73,7 kB) | 244,8 kB (gzip 74,6 kB); keine neue Abhängigkeit |
+
+Jeder Commit des Branches wurde einzeln ausgecheckt und geprüft (Tests und Typprüfung grün),
+bevor der nächste folgte. Nichts ist gepusht, gemergt oder deployt.
+
+## Erledigt
+
+Mit „Test" ist ein automatischer Test gemeint, der vor der Korrektur rot war.
+
+| Befund | Was getan wurde | Beleg |
+|---|---|---|
+| **K1** veraltete Fortschritts-Kopie | Wort- und Sende-Einheit folgen dem Fortschritt der Sitzung (`rebaseWordSession`, `rebaseSendSession`) | Engine-Test; im Browser nachgestellt, alt gegen neu: vorher gingen drei Trainingsrunden verloren, jetzt bleiben sie |
+| **K2** Kontostand überschrieben | Ohne gesehenen Kontostand wird nichts hochgeschoben; der Abgleich wird beim nächsten Push nachgeholt | Test (`accountApi.test.ts`) |
+| W1 Replay → 0,0 s | Der Player meldet „zu Ende" oder „abgebrochen"; nur ein echtes Ende schaltet weiter | Test; im Browser nachgestellt, alt gegen neu |
+| W2 Impressum als App-Shell | Nur `/` und `/index.html` liegen unter `/` | Test (`sw.test.mjs`, lädt den echten Worker) |
+| W3 „gelöscht" bei 401 | 401 ist kein Erfolg mehr; die vorhandene Meldung „Nothing was deleted" erscheint | Test |
+| W4 Anzeige bei abgelaufener Sitzung | Der lokale Merker wird abgeräumt | Test |
+| W6 Tastatur-Fokus | Enter auf Menü, Links, „Skip" gehört dem Element | Test; drei neue Fälle in `verify:keyboard` |
+| W7 Sichern beim Verlassen | Schreiben bei `pagehide` und beim Wechsel in den Hintergrund | im Code; kein automatischer Test |
+| W8 Tageswechsel | Der Kalendertag wird beim Wiederkehren nachgezogen | Engine-Test (`withToday`, `rebase…`); die Verdrahtung selbst ist nicht automatisch getestet |
+| W9 Wiederholung an der Naht | Naht repariert, Index geklemmt | Test (30 Saaten × 100 Zyklen) |
+| W10, W11 Stand lesen | Nur das kaputte Feld fällt weg; Dubletten und Fremdzeichen werden bereinigt | Test (`stats.test.ts`, neu) |
+| W12, W13 Freeze | Zähler startet nach einem Bruch neu; verbrauchter Freeze kommt nicht zurück | Test |
+| W14 NaN | Nicht endliche Werte gelten als „keine Zeit"; unbrauchbare Rundenzahl wird abgelehnt | Test |
+| W15 Player | Wecken, Lautstärke je Wiedergabe, Ausblenden vor dem Trennen, `stop()` beendet den Tast-Ton | Test mit Audio-Attrappe |
+| W16 Sende-Taste | Zeiger wird eingefangen | im Code; kein automatischer Test |
+| W17, W18 Server | Rumpf `null` → 400; Konto und Sitzung in einem Schritt, doppelte Registrierung → 409 | Test |
+| S1 Sitzungszeilen | `startFlow` räumt abgelaufene Zeilen auf | Test |
+| S2 (Code-Teil) | Nur noch `projekt-morse.pages.dev` und dessen Vorschau-Adressen | Test |
+| S3 (Teil) | `nosniff` auf API und statischen Dateien, `Referrer-Policy` | Test bzw. `verify:site` |
+| S6 (Teil) | `vite` 6.4.6, `source-map-js` 1.2.4 | `npm audit` |
+| T2, T3, T4 fehlende Tests | Server 106, Player jetzt 18 (`play()` und `stop()` neu), Konto-Client 14, Service Worker 15 | laufen in `npm test` |
+| T5, T6 Wächter | Farbwächter findet Farben in Strings; Kontrast-Check scheitert bei Abweichung | Test |
+| T7 (Teil) | Die zwei Beutel-Tests, die nicht scheitern konnten, sind ersetzt | — |
+| D1, D2 Doku | README und die Fakten in `CLAUDE.md` sind auf Stand | — |
+| D5 (Teil) | `docs/architektur.md` (mit Datenmodell), `CHANGELOG.md` | — |
+| Kosmetisch | „End session" stoppt den Ton und verwirft den gepufferten Anschlag; „Waiting for your passkey…" beim Abmelden; Cache-Schreibvorgänge im Service Worker; Kommentar zur Versionsnummer; Generator maskiert und prüft Slug und Datum; Build-Marker einzeln; `.gitignore`; `vitest/globals`; veraltete Kommentare in `growth.ts`, `tempo.ts`, `player.ts`; Guards in `sending.ts`, `variability.ts`, `deviceSettings.ts` | Tests, wo Verhalten betroffen ist |
+
+**Verhaltensänderungen, die keine reinen Fehlerkorrekturen sind** — bitte bewusst zur Kenntnis nehmen:
+- Der Server lehnt Adressen auf fremden `*.pages.dev`-Projekten ab (vorher erlaubt).
+- `PUT /api/progress` lehnt eine Liste als Lernstand ab (vorher gespeichert).
+- Eine doppelte Registrierung ergibt 409 statt 500; der Client zeigt dafür die Zeile „That passkey did not work here".
+- Unbekannte Adressen (weder App noch Seite) werden vom Service Worker unter ihrer eigenen Adresse behandelt statt als App-Shell.
+- Jeder Start eines Anmelde-Dialogs löscht abgelaufene Sitzungszeilen in der Datenbank — wirksam erst nach einem Deploy.
+
+## Offen — und warum
+
+### Braucht eine Entscheidung des Owners
+
+| Befund | Warum nicht erledigt |
+|---|---|
+| W5 Abgleich nur beim Anmelden | Der richtige Weg (vor jedem Push ziehen, oder der Server lehnt veraltete Stände ab) ändert das Protokoll zwischen App und Server. Vorschlag unten. |
+| W19 Audio-Fehler ohne Meldung | Braucht einen neuen Satz in der Oberfläche (Fable). |
+| W20 keine Fehlergrenze | Braucht einen neuen Screen mit Text (Fable). |
+| W21 „Hear it" während des Sendens | Was soll ein Abhören mitten in der Eingabe bedeuten? Produktfrage. |
+| P1 Gewichtung ab 20 Zeichen wirkungslos | Vermutlich nicht beabsichtigt, aber die Lösung (Beutel über Sitzungen erhalten oder Schwache nach vorn) verändert, wie sich das Training anfühlt. |
+| P2, P3 | Dokumentierte Setzungen; nur zur Kenntnis. |
+| S2 Vorschau-Deploys an der Produktionsdatenbank | Braucht eine zweite Datenbank bei Cloudflare — eine Änderung am Server. |
+| S3 CSP und Einbettungsverbot | Kann das Inline-Skript in `index.html` oder eine gewollte Einbettung brechen. |
+| S4 Herkunftsprüfung | Kleine Middleware; ändert, welche Anfragen angenommen werden. |
+| S5 Privatanschrift im öffentlichen Repo | Repo privat stellen oder Anschrift aus dem Repo nehmen. |
+| S6 `vitest` 5 | Major-Sprung. |
+| S7, T1 Schutz für `main`, erzwungene Tests | Einstellung bei GitHub. Ein Workflow-Entwurf liegt in `.github/workflows/ci.yml` — **noch nie gelaufen**. |
+| D3 Migrationsweg | Zwei Dateien widersprechen sich; welcher Weg gilt, weiß nur der Owner. |
+| `CLAUDE.md` §2.5 | Die Faktennotiz zum Konto steht drin, der Wortlaut des Grundsatzes gehört dem Owner. |
+
+### Bewusst nicht angefasst
+
+| Was | Warum |
+|---|---|
+| Aufteilen von `App.tsx` (~1500 Zeilen) und der kopierten Blöcke | Größerer Umbau; `CLAUDE.md` §5 verlangt dafür eine eigene Aufgabe. Vorschlag unten. |
+| Fachlogik aus der Oberfläche in die Engine ziehen | Ebenso. |
+| `FREEZE_STOCK_MAX`, `STAGE_3_QRN_PLANNED` (unbenutzt) | Die Kommentare sagen, sie stünden absichtlich „als Name da". Absicht unklar → Frage unten. |
+| Kommentarblöcke ohne Code in `App.tsx:1538-1571` | Sie beschreiben Entscheidungen; ob sie an die neue Stelle gehören oder weg können, ist unklar → Frage unten. |
+| `tools/prep/*`, alte Screenshots | Löschen von Dateien nur mit Zustimmung. |
+| `docs/CI.md`, `docs/CONCEPT-LEARN.md` | Texte des Owners; die Abweichungen stehen oben unter D2. |
+| `HANDOVER.md` umbauen (D4) | 310 kB Entscheidungsgeschichte; nur ein neuer Kopfblock ist ergänzt. |
+| Lint- und Format-Werkzeug (T8) | Neue Abhängigkeit, braucht eine Begründung und formatiert beim ersten Lauf viele Dateien um. |
+| Übrige kosmetische Punkte (Theme-Auswahl als Radiogruppe, Update-Ablauf des Service Workers, Hinweis bei gesperrtem Speicher, Sync nach Words/Send, Fehlermeldung beim Anmelden, Challenge-Verbrauch, 90-Tage-Sitzung, `www`-Adresse) | Jeweils klein, aber mit sichtbarer Wirkung oder neuem Text. |
+
+### Neu aufgefallen während der Umsetzung
+
+- **`mergeStreak` kann einen Freeze-Tag nennen, an dem auf dem anderen Gerät geübt wurde.** Der Freeze ging in diesem Fall schon vorher verloren; neu ist, dass der Tag jetzt benannt wird. Einzelheiten in `FINDINGS.md` #25.
+- Die Erkennung „doppelte Registrierung" stützt sich darauf, dass D1 den SQLite-Fehlertext durchreicht. Gegen echtes D1 nicht geprüft; stimmt die Annahme nicht, bleibt es beim alten 500 — die Atomarität gilt trotzdem.
+
+## Nicht bestätigt
+
+Was hier steht, ist umgesetzt, aber nicht in der echten Umgebung geprüft:
+
+- Der Service Worker in einem echten Browser (offline starten nach Besuch des Impressums) — belegt nur über Attrappen.
+- W7 und W16 (Sichern beim Verlassen, Sende-Taste) — kein automatischer Test, nicht am Gerät probiert.
+- W15 (Wecken eines unterbrochenen Audio-Kontexts auf iOS, hörbare Ausblendung) — nur an der Audio-Attrappe.
+- Alles Serverseitige gegen echtes D1 und auf Cloudflare.
+- Der CI-Workflow auf GitHub.
+- Safari, Firefox, echte Telefone.
+
+## Fragen an den Owner
+
+1. **Privatanschrift:** Das Repo ist öffentlich und enthält die Anschrift aus dem Impressum. Soll das Repo privat werden?
+2. **Vorschau-Deploys:** Sollen sie eine eigene Datenbank bekommen? Bis dahin läuft jeder Branch-Build gegen die echten Konten.
+3. **Migrationen:** Welcher Weg gilt für eine künftige zweite Migration — `wrangler d1 migrations apply --remote` oder von Hand?
+4. **Gewichtung ab 20 Zeichen (P1):** Ist gewollt, dass schwache Zeichen dann nicht mehr häufiger kommen?
+5. **`FREEZE_STOCK_MAX` und `STAGE_3_QRN_PLANNED`:** bleiben sie als Platzhalter, oder können sie weg?
+6. **Kommentarblöcke in `App.tsx:1538-1571`:** gehören sie zur Fußzeile oder können sie weg?
+7. **`CLAUDE.md` §2.5:** Soll der Grundsatz „Lokal, ohne Konto — in V1" neu formuliert werden, jetzt wo es das Konto gibt?
+8. **Einbettung:** Wird die App irgendwo in einem fremden Rahmen gezeigt? Wenn nein, kann ein Einbettungsverbot gesetzt werden.
+
+## Vorschläge für größere Schritte
+
+| Vorschlag | Aufwand | Nutzen |
+|---|---|---|
+| **Tests erzwingen:** CI-Workflow aktivieren, Schutz für `main` einschalten | klein (eine Einstellung, ein Probelauf) | Kein roter Stand mehr auf Produktion. Höchster Nutzen je Aufwand. |
+| **Abgleich mit Prüfung (W5):** vor jedem Push ziehen und zusammenlegen; der Server lehnt Stände ab, die älter sind als der gespeicherte | mittel (Client, Server, Tests) | Zwei Geräte überschreiben sich nicht mehr. |
+| **Backup und Runbook:** regelmäßiger Export der D1-Datenbank an einen zweiten Ort, Wiederherstellung einmal proben, Rollback eines Deploys beschreiben | klein bis mittel | Die Leitlinie verlangt es; heute gibt es keinen belegten Weg zurück. |
+| **Eigene Datenbank für Vorschau-Deploys (S2)** | klein | Ein Fehler in einem Branch kann keine echten Konten mehr treffen. |
+| **Sicherheits-Header vervollständigen:** CSP mit Hash für das Inline-Skript, Einbettungsverbot, Herkunftsprüfung | klein bis mittel, mit Browser-Probe | Zweite Verteidigungslinie. |
+| **`vitest` 5** | mittel | Schließt die letzten drei Meldungen aus `npm audit`. |
+| **`App.tsx` aufteilen:** je Modus ein eigener Hook (Training, Words, Send, Learn), Play-Kreis, Antwortgitter und Urteilszeile als geteilte Komponenten, Tastatur-Entscheidungen in die Engine | groß (mehrere Runden, jede mit `verify:keyboard` und `verify:amber`) | Die Datei ist die größte Fehlerquelle des Projekts: K1, W1 und W6 saßen alle dort. |
+| **Lint und Format** (z. B. Biome oder ESLint + Prettier) | mittel (neue Abhängigkeit, einmaliger großer Formatier-Commit) | Von der Leitlinie verlangt; fängt Hook-Fehler ab. |
+| **`HANDOVER.md` teilen:** ein kurzer, gepflegter Stand vorn, die Rundenprotokolle ins Archiv | mittel | Eine neue Sitzung findet den Gesamtstand in Minuten statt in 5000 Zeilen. |

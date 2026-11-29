@@ -1,3 +1,39 @@
+# Übergabe — Stand nach der Qualitätsrunde (29.11.2026)
+
+**Stand:** Branch `qualitaetsrunde-2026-11-29` (von `main` = `2d53f8c`, R9 live). Nicht gepusht,
+nicht gemergt, nicht deployt. Der oberste R9-Block darunter sagt noch „Nicht deployt" — R9 ist
+seit `2d53f8c` live.
+
+**Was das war:** eine Durchsicht des ganzen Repos gegen die Programmier-Leitlinie, danach die
+Korrektur der Befunde. Alles Weitere steht in zwei neuen Dateien:
+
+- [`docs/qualitaetsrunde.md`](./docs/qualitaetsrunde.md) — alle Befunde mit Datei und Zeile,
+  was erledigt ist, was offen bleibt und warum, Fragen an den Owner, Vorschläge.
+- [`docs/architektur.md`](./docs/architektur.md) — Bausteine, Datenfluss, Datenmodell.
+
+**Kurz:** zwei Datenverlust-Fehler behoben (Wort-/Sende-Modus überschrieb den Lernstand; ein
+gescheiterter Abruf nach dem Anmelden führte zum Überschreiben des Kontostands), dazu Replay,
+Service Worker, Konto löschen, Tastatur-Fokus, Streak, Player und Server. 733 Tests statt 505.
+
+**Neu zu wissen für die nächste Runde:**
+- Server-Tests liegen in `test/functions/` (nicht unter `functions/` — dort ist jede Datei eine
+  mögliche Route) und laufen gegen echtes SQLite über `node:sqlite`.
+- `PlaybackHandle.finished` meldet `'ended'` oder `'stopped'`. Wer nach einem Ton weiterschaltet,
+  tut das nur bei `'ended'`.
+- Wort- und Sende-Einheit folgen dem Fortschritt der Sitzung (`rebaseWordSession`,
+  `rebaseSendSession`). Es gibt einen Fortschritt, nicht drei.
+- `focusIsOutsideExercise` (`src/ui/keyChord.ts`): Enter auf Menü, Links und „Skip" gehört dem
+  Element. Im Sende-Modus bleibt die Leertaste überall die Morsetaste (Ruling #105).
+- Browser-Prüfungen laufen auf dem Mac mit dem installierten Chrome (README).
+- `.github/workflows/ci.yml` ist ein Entwurf und **noch nie gelaufen**.
+
+**Fable-Abnahme offen:** die Faktennotiz in `CLAUDE.md` §2.5 (Wortlaut), sonst keine neue
+Formulierung in der Oberfläche — es wurden nur vorhandene Texte verwendet.
+
+**Nicht geprüft:** echte Geräte, Safari/iOS, Firefox, echtes D1, der CI-Workflow auf GitHub.
+
+---
+
 # Übergabe — Stand nach Runde R9 (kleine Runde: Tippziele, Tabellenköpfe)
 
 **Stand:** Branch `claude/kleine-runde-r9` (von `main` = `d684029`, R8 live). Owner-Auftrag
