@@ -136,6 +136,29 @@ describe('Streak: der Freeze', () => {
     expect(streak.freezeReady).toBe(true);
   });
 
+  it('zählt nach einem Bruch von vorn auf den nächsten Freeze zu (W12)', () => {
+    // Sechs Tage in Folge (01.-06.), vierzehn Tage Pause, dann ein Tag. Regel 4
+    // sagt "geübte Tage in Folge": der eine Tag ist der erste, nicht der siebte.
+    const sixDays = practiceDays(FIRST_WEEK.slice(0, 6));
+    expect(sixDays.freezeReady).toBe(false);
+
+    const streak = recordPracticeDay(sixDays, '2026-09-21');
+    expect(streak.days).toBe(1);
+    expect(streak.freezeReady).toBe(false);
+    expect(streak.daysTowardFreeze).toBe(1);
+  });
+
+  it('zählt auch nach einem einzelnen ungedeckten Fehltag von vorn (W12)', () => {
+    // Drei Tage, der 4. fehlt ohne Freeze, dann vier weitere: sieben geübte
+    // Tage, aber nur vier in Folge -- noch kein Freeze.
+    const streak = practiceDays(
+      ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-05', '2026-09-06', '2026-09-07', '2026-09-08'],
+    );
+    expect(streak.days).toBe(4);
+    expect(streak.freezeReady).toBe(false);
+    expect(streak.daysTowardFreeze).toBe(4);
+  });
+
   it('sammelt nie mehr als einen -- der Vorrat ist gedeckelt', () => {
     // Vier Wochen am Stück: der Vorrat ist voll, mehr wird nicht.
     let streak = emptyStreak();
@@ -272,10 +295,71 @@ describe('Streak: Merge zweier Geräte', () => {
     expect(mergeStreak(full, emptyStreak())).toEqual(full);
   });
 
-  it('ergibt in beiden Richtungen denselben Streak', () => {
-    const a = practiceDays(FIRST_WEEK);
-    const b = practiceDays(['2026-09-08', '2026-09-09']);
-    expect(mergeStreak(a, b).days).toBe(mergeStreak(b, a).days);
+  it('ergibt in beiden Richtungen denselben Stand -- Tage, Vorrat und Freeze-Tag', () => {
+    const week = practiceDays(FIRST_WEEK);
+    const pairs: [Streak, Streak][] = [
+      [week, practiceDays(['2026-09-08', '2026-09-09'])],
+      // Der eine hat den Freeze fuer den 08. verbraucht, der andere ist stehen geblieben.
+      [recordPracticeDay(week, '2026-09-09'), week],
+      // Gleicher Tag, nur einer mit verbrauchtem Freeze.
+      [recordPracticeDay(week, '2026-09-09'), practiceDays(['2026-09-08', '2026-09-09'])],
+      // Gleicher Tag, nur einer mit Vorrat.
+      [week, practiceDays(['2026-09-07'])],
+    ];
+    for (const [a, b] of pairs) {
+      const forth = mergeStreak(a, b);
+      const back = mergeStreak(b, a);
+      expect(forth.days).toBe(back.days);
+      expect(forth.freezeReady).toBe(back.freezeReady);
+      expect(forth.freezeUsedDay).toBe(back.freezeUsedDay);
+      expect(forth).toEqual(back);
+    }
+  });
+
+  it('ein auf dem neueren Gerät verbrauchter Freeze kommt vom älteren nicht zurück (W13)', () => {
+    // Beide Geräte: sieben Tage bis zum 09.10., Freeze liegt bereit.
+    const both = practiceDays([
+      '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09',
+    ]);
+    expect(both.freezeReady).toBe(true);
+
+    // Lokal: der 10. fehlt, am 11. geübt (Freeze verbraucht), am 12. wieder.
+    const local = practiceDays(['2026-10-11', '2026-10-12'], both);
+    expect(local.freezeUsedDay).toBe('2026-10-10');
+    const staleRemote = both;
+
+    for (const merged of [mergeStreak(local, staleRemote), mergeStreak(staleRemote, local)]) {
+      expect(merged.days).toBe(9);
+      expect(merged.freezeReady).toBe(false);
+      expect(merged.freezeUsedDay).toBe('2026-10-10');
+      expect(merged.daysTowardFreeze).toBe(2);
+    }
+  });
+
+  it('ein nach dem Verbrauch neu verdienter Freeze bleibt (W13)', () => {
+    const week = practiceDays(FIRST_WEEK);
+    // Freeze für den 08. verbraucht, dann sieben Tage in Folge: neu verdient.
+    const local = practiceDays(
+      ['2026-09-09', '2026-09-10', '2026-09-11', '2026-09-12', '2026-09-13', '2026-09-14', '2026-09-15'],
+      week,
+    );
+    expect(local.freezeReady).toBe(true);
+    expect(mergeStreak(local, week).freezeReady).toBe(true);
+  });
+
+  it('verliert den Tag nicht, an dem der Freeze beim Zusammenlegen griff (W13)', () => {
+    // Rechner: Woche bis zum 07. mit Freeze. Telefon: kennt nur den 09.
+    // Der Streak des Rechners lebt nur über den Freeze für den 08. weiter.
+    const merged = mergeStreak(practiceDays(['2026-09-09']), practiceDays(FIRST_WEEK));
+    expect(merged.days).toBe(8);
+    expect(merged.freezeReady).toBe(false);
+    expect(merged.freezeUsedDay).toBe('2026-09-08');
+  });
+
+  it('nimmt bei gleichem Tag den späteren Freeze-Tag, egal von welcher Seite (W13)', () => {
+    const withUse = { ...practiceDays(['2026-09-07']), freezeUsedDay: '2026-09-06' };
+    const without = { ...practiceDays(['2026-09-07']), freezeUsedDay: '' };
+    expect(mergeStreak(without, withUse).freezeUsedDay).toBe('2026-09-06');
   });
 
   it('ist idempotent -- zweimal zusammenlegen ändert nichts mehr', () => {
@@ -283,6 +367,13 @@ describe('Streak: Merge zweier Geräte', () => {
     const b = practiceDays(['2026-09-08']);
     const once = mergeStreak(a, b);
     expect(mergeStreak(once, once)).toEqual(once);
+
+    // Auch mit verbrauchtem Freeze, und gegen beide Ausgangsstände.
+    const used = recordPracticeDay(a, '2026-09-09');
+    const merged = mergeStreak(used, a);
+    expect(mergeStreak(merged, merged)).toEqual(merged);
+    expect(mergeStreak(merged, a)).toEqual(merged);
+    expect(mergeStreak(merged, used)).toEqual(merged);
   });
 });
 

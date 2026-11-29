@@ -163,8 +163,10 @@ export function recordPracticeDay(streak: Streak, today: string): Streak {
       ? streak
       : // Bruch oder erster Tag ueberhaupt: der Streak faengt neu an. Der
         // Vorrat bleibt, wie er ist -- die Pause hat den Streak gekostet, das
-        // genuegt als Folge (siehe Kopf).
-        { ...streak, days: 0, freezeUsedDay: '' };
+        // genuegt als Folge (siehe Kopf). Das Zaehlen zum naechsten Freeze
+        // faengt dagegen von vorn an: Regel 4 zaehlt Tage *in Folge*, und
+        // die Folge ist gerissen.
+        { ...streak, days: 0, freezeUsedDay: '', daysTowardFreeze: 0 };
 
   const days = continues || usesFreeze ? base.days + 1 : 1;
 
@@ -199,7 +201,15 @@ export function recordPracticeDay(streak: Streak, today: string): Streak {
  * dem letzten Monat kann so nichts mehr behaupten (CLAUDE.md 2.6).
  *
  * Der Vorrat ist ein logisches Oder — ein verdienter Freeze verschwindet nicht
- * durch einen Merge, und mehr als einen kann es ohnehin nicht geben.
+ * durch einen Merge, und mehr als einen kann es ohnehin nicht geben. **Mit
+ * einer Ausnahme:** hat der jüngere Stand nach dem letzten geübten Tag des
+ * älteren einen Freeze verbraucht, dann war das derselbe eine Freeze, den der
+ * ältere noch im Vorrat führt. Er käme sonst zurück — eine geschenkte Zahl
+ * (CLAUDE.md 2.6). Ein danach neu verdienter steht im jüngeren Stand selbst.
+ *
+ * Der Tag des Verbrauchs ist der spätere von beiden: der des jüngeren Stands
+ * oder der, an dem der Freeze beim Fortschreiben des älteren griff. So hängt
+ * er nicht davon ab, welche Seite `local` heisst.
  */
 export function mergeStreak(local: Streak, remote: Streak): Streak {
   const remoteIsYounger = laterDay(remote.lastPracticedDay, local.lastPracticedDay);
@@ -211,7 +221,8 @@ export function mergeStreak(local: Streak, remote: Streak): Streak {
   // Der aeltere Stand, fortgeschrieben auf den juengsten geuebten Tag.
   const carried = recordPracticeDay(older, younger.lastPracticedDay);
 
-  const freezeReady = younger.freezeReady || carried.freezeReady;
+  const usedSinceOlder = laterDay(younger.freezeUsedDay, older.lastPracticedDay);
+  const freezeReady = younger.freezeReady || (carried.freezeReady && !usedSinceOlder);
 
   return {
     lastPracticedDay: younger.lastPracticedDay,
@@ -222,7 +233,9 @@ export function mergeStreak(local: Streak, remote: Streak): Streak {
     daysTowardFreeze: freezeReady
       ? 0
       : Math.max(younger.daysTowardFreeze, carried.daysTowardFreeze),
-    freezeUsedDay: younger.freezeUsedDay,
+    freezeUsedDay: laterDay(carried.freezeUsedDay, younger.freezeUsedDay)
+      ? carried.freezeUsedDay
+      : younger.freezeUsedDay,
   };
 }
 
