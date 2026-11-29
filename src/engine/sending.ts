@@ -109,7 +109,14 @@ export function decodeSend(
   const hasContrast = minDuration > 0 && maxDuration / minDuration >= SEND_CONTRAST_RATIO;
   const usedSessionEstimate = !hasContrast;
 
-  const unitGuess = hasContrast ? minDuration : sessionDitSeconds;
+  // Eine Schaetzung von null (eine Historie aus lauter Nulldruecken) oder eine
+  // nicht endliche taugt nicht als Einheit -- dann gilt das Zieldit, wie vor
+  // dem ersten erkannten dit auch.
+  const sessionDit =
+    Number.isFinite(sessionDitSeconds) && sessionDitSeconds > 0
+      ? sessionDitSeconds
+      : SEND_TARGET_DIT_SECONDS;
+  const unitGuess = hasContrast ? minDuration : sessionDit;
   const threshold = unitGuess * SEND_DAH_THRESHOLD_MULTIPLIER;
 
   const elements: SendElement[] = durations.map((duration) => ({
@@ -125,8 +132,11 @@ export function decodeSend(
 
   // Ohne ein einziges als dit erkanntes Element (ein reiner dah-Ausreisser waere
   // dann Kontrast gewesen und haette schon oben ditDurations gefuellt) bleibt
-  // die Schaetzung selbst die beste verfuegbare Dit-Dauer.
-  const avgDit = ditDurations.length > 0 ? average(ditDurations) : unitGuess;
+  // die Schaetzung selbst die beste verfuegbare Dit-Dauer. Dasselbe gilt fuer
+  // dits der Dauer null (Druecken und Loslassen im selben Augenblick): durch
+  // sie zu teilen ergaebe ein unendliches Tempo.
+  const measuredDit = ditDurations.length > 0 ? average(ditDurations) : 0;
+  const avgDit = measuredDit > 0 ? measuredDit : unitGuess;
   const avgDah = dahDurations.length > 0 ? average(dahDurations) : null;
   const dahDitRatio = avgDah === null ? null : avgDah / avgDit;
 
