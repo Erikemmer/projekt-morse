@@ -270,7 +270,11 @@ export function App() {
   useEffect(() => {
     if (!sessionFinished) return;
     saveProgressNow(session.progress);
-    void pushProgress(session.progress);
+    // Ein Stand kommt nur zurueck, wenn der Push einen ausstehenden Abgleich
+    // nachgeholt hat -- dann zieht die Sitzung nach, wie nach dem Anmelden.
+    void pushProgress(session.progress).then((merged) => {
+      if (merged !== undefined) setSession((current) => ({ ...current, progress: merged }));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionFinished]);
 
