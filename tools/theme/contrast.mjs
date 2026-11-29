@@ -8,9 +8,11 @@
  * parsen, ohne selbst zur Abhaengigkeit zu werden (CLAUDE.md 3), und die
  * Alternative -- ein Kontrast-Check im Browser wie `tools/amber/check.mjs`
  * -- waere fuer sieben Zahlenpaare mehr Aufwand als Nutzen. Die Kopie ist
- * hier riskant genug, dass sie einen Selbstcheck verdient: `assertMatchesCss`
- * unten liest `src/styles.css` und bricht ab, wenn ein Wert hier von der
- * Quelle abweicht -- die Kopie kann also nicht leise veralten.
+ * hier riskant genug, dass sie einen Selbstcheck verdient: `findDrift` unten
+ * vergleicht sie mit `src/styles.css`, und das Skript endet mit Fehler, wenn
+ * ein Wert hier von der Quelle abweicht -- die Kopie kann also nicht leise
+ * veralten. (Die Tabelle wird trotzdem gedruckt; sie rechnet dann aber mit
+ * der veralteten Kopie, und das steht dabei.)
  *
  * Die drei vom Auftrag verlangten Kontraste je Theme (18 Zahlen), plus eine
  * vierte, selbst ergaenzte Pruefung fuer den Fokusring (Punkt 9, letzter
@@ -25,13 +27,18 @@
  * **dieses einen Tokens** im kleinsten noetigen Schritt nachzuziehen -- keine
  * neue Farbe, keine stille Korrektur (Punkt 9 des Auftrags).
  *
- * Aufruf: `node tools/theme/contrast.mjs`.
+ * Aufruf: `npm run verify:contrast`. Rückgabewert 1 bei einem Kontrast unter
+ * seiner Grenze **oder** bei einer Abweichung der Kopie vom CSS.
+ *
+ * Die Regeln sind exportiert und werden in `contrast.test.mjs` geprüft; der
+ * Lauf selbst startet nur, wenn die Datei direkt aufgerufen wird (siehe Ende).
  */
 
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const THEMES = {
+export const THEMES = {
   // amber: #B35209, nicht das in Guidelines 1.1 genannte #B45309 -- siehe
   // HANDOVER.md, "Was Fable an dieser Runde sehen muss", Punkt 1: #B45309
   // liegt bei Text auf der Akzentflaeche (Paper-Text auf gefuelltem Amber,
@@ -71,7 +78,7 @@ function relativeLuminance({ r, g, b }) {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
-function contrastRatio(hexA, hexB) {
+export function contrastRatio(hexA, hexB) {
   const lA = relativeLuminance(hexToRgb(hexA));
   const lB = relativeLuminance(hexToRgb(hexB));
   const lighter = Math.max(lA, lB);
@@ -82,14 +89,13 @@ function contrastRatio(hexA, hexB) {
 /**
  * Bewacht die Kopie oben gegen die eigentliche Quelle: jeder Hex-Wert dieses
  * Skripts muss wortgleich in dem passenden `[data-theme='...']`-Block (oder,
- * für Paper, im `:root`-Block) von `src/styles.css` stehen.
+ * für Paper, im `:root`-Block) von `src/styles.css` stehen. Gibt die
+ * Abweichungen als Liste zurück; leer heißt: die Kopie stimmt.
  */
-function assertMatchesCss() {
-  const cssPath = fileURLToPath(new URL('../../src/styles.css', import.meta.url));
-  const css = readFileSync(cssPath, 'utf8');
+export function findDrift(themes, css) {
   const problems = [];
 
-  for (const [name, tokens] of Object.entries(THEMES)) {
+  for (const [name, tokens] of Object.entries(themes)) {
     const selector = name === 'Paper' ? ':root {' : `[data-theme='${name.toLowerCase()}'] {`;
     const start = css.indexOf(selector);
     if (start === -1) {
@@ -108,18 +114,16 @@ function assertMatchesCss() {
   return problems;
 }
 
-function main() {
-  const drift = assertMatchesCss();
-  if (drift.length > 0) {
-    console.log('Die Kopie hier weicht von src/styles.css ab -- Skript aktualisieren:');
-    for (const problem of drift) console.log(`  - ${problem}`);
-    console.log('');
-  }
-
+/**
+ * Der ganze Befund als Daten: Abweichungen der Kopie, die Kontrastzeilen, und
+ * ob der Lauf damit durchfällt. Eine Abweichung allein reicht dafür -- die
+ * Zahlen darunter stammen dann aus einer Kopie, die nicht mehr die Seite ist.
+ */
+export function report(themes, css) {
+  const drift = findDrift(themes, css);
   const rows = [];
-  let failed = false;
 
-  for (const [name, tokens] of Object.entries(THEMES)) {
+  for (const [name, tokens] of Object.entries(themes)) {
     const { paper, ink, amber, gray } = tokens;
     const values = {
       'ink/paper (Fließtext)': contrastRatio(ink, paper),
@@ -129,10 +133,23 @@ function main() {
     };
     for (const [label, ratio] of Object.entries(values)) {
       const min = THRESHOLDS[label];
-      const ok = ratio >= min;
-      if (!ok) failed = true;
-      rows.push({ theme: name, label, ratio, min, ok });
+      rows.push({ theme: name, label, ratio, min, ok: ratio >= min });
     }
+  }
+
+  const belowThreshold = rows.some((row) => !row.ok);
+  return { drift, rows, belowThreshold, failed: belowThreshold || drift.length > 0 };
+}
+
+function main() {
+  const cssPath = fileURLToPath(new URL('../../src/styles.css', import.meta.url));
+  const { drift, rows, belowThreshold, failed } = report(THEMES, readFileSync(cssPath, 'utf8'));
+
+  if (drift.length > 0) {
+    console.log('Die Kopie hier weicht von src/styles.css ab -- Skript aktualisieren:');
+    for (const problem of drift) console.log(`  - ${problem}`);
+    console.log('Die Tabelle unten rechnet mit der veralteten Kopie.');
+    console.log('');
   }
 
   const width = Math.max(...rows.map((r) => `${r.theme} — ${r.label}`.length));
@@ -145,12 +162,17 @@ function main() {
   }
 
   console.log('');
+  if (belowThreshold) console.log('Mindestens ein Wert unterschreitet seine Grenze -- siehe oben.');
+  if (drift.length > 0) console.log('Die Farbkopie weicht von src/styles.css ab -- siehe oben.');
   if (failed) {
-    console.log('Mindestens ein Wert unterschreitet seine Grenze -- siehe oben.');
     process.exitCode = 1;
     return;
   }
   console.log(`Alle ${rows.length} Werte über ihrer Grenze.`);
 }
 
-main();
+// Nur beim direkten Aufruf laufen -- der Test importiert die Regeln oben und
+// soll dabei weder eine Tabelle drucken noch einen Exit-Code setzen.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
