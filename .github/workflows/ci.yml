@@ -1,0 +1,30 @@
+# Tests und Build bei jedem Push und jedem Pull Request.
+#
+# Warum: der einzige Check an einem PR war bisher der Cloudflare-Build, und der
+# fuehrt `npm test` nicht aus -- ein PR mit roten Tests wurde gruen
+# (docs/qualitaetsrunde.md, T1).
+#
+# Node 24: die Server-Tests brauchen `node:sqlite` (ab Node 22.5 vorhanden).
+# Dieser Workflow veroeffentlicht nichts; das Ausliefern bleibt bei Cloudflare.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run verify:contrast
