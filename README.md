@@ -3,8 +3,13 @@
 Adaptiver Morse-Trainer im Browser. Kernloop: **hören → tippen → Feedback.**
 Ziel ist Kopfhören — das Zeichen als Klang erkennen, nicht Punkte und Striche zählen.
 
-Läuft vollständig lokal: kein Konto, kein Server, keine Cookies, keine Fremdabrufe.
-Als PWA installierbar und offline nutzbar; die Schriften liegen im Repo.
+Läuft vollständig auf dem Gerät: Üben, Statistik und Fortschritt brauchen kein Konto und
+keinen Server. Keine Fremdabrufe, keine Analyse-Dienste. Als PWA installierbar und offline
+nutzbar; die Schriften liegen im Repo.
+
+**Optional gibt es ein Konto mit Passkey.** Wer es anlegt, bekommt seinen Lernstand auf mehrere
+Geräte; dafür laufen sieben kleine Endpunkte und eine Datenbank bei Cloudflare, und es wird
+genau ein Sitzungs-Cookie gesetzt. Ohne Konto ruft die App keinen davon auf.
 
 **Live:** https://morse-lab.com — dazu unverändert https://projekt-morse.pages.dev
 
@@ -22,13 +27,15 @@ will, ändert die Originale — es gibt keinen zweiten Zeichner mehr.
 
 Der Kern-Lernloop läuft: ein Zeichen wird gespielt, man antwortet, man bekommt sofort
 die Auflösung. Welches Zeichen kommt, entscheidet sich adaptiv nach Schwäche — aus
-Fehlerquote und Reaktionszeit pro Zeichen. Der Fortschritt liegt im localStorage.
+Fehlerquote und Reaktionszeit pro Zeichen. Der Fortschritt liegt im localStorage; mit Konto
+wird er zusätzlich mit dem Server abgeglichen.
 
 Startzeichensatz K M R S U A, 20 WPM Zeichentempo bei 10 WPM Gesamttempo
 (Farnsworth). Die Oberfläche ist auf Englisch.
 
 **Sind alle 36 Zeichen aktiv, steigt das Gesamttempo** — ein WPM je Stufe, wenn
-das 90-%-Fenster stimmt, mit einer Sperre von 20 Antworten dazwischen, und
+das 85-%-Fenster stimmt (26 der letzten 30 Antworten), mit einer Sperre von 10 Antworten
+dazwischen, und
 höchstens bis zum Zeichentempo. Nie automatisch abwärts; zurücksetzen kann man
 es in den Einstellungen. Erst der volle Zeichensatz, dann schrumpfen die
 Pausen — solange noch Zeichen dazukommen, ist Kopfhören die knappe Ressource
@@ -48,6 +55,11 @@ Oben rechts steht still, wie viele Aufgaben heute gelaufen sind; verlassen wird
 über das Menü. Die Antworten trainieren die Statistik jedes Zeichens mit,
 lassen das Wachstumsfenster aber unberührt — über den nächsten Buchstaben
 entscheidet der Einzelzeichen-Loop.
+
+**„Learn the sounds"** stellt jedes neue Zeichen erst als Klang vor (Lernkarte, danach ein
+kurzer Echo-Check), bevor es im Training abgefragt wird. **„Send"** dreht die Richtung um:
+ein Zeichen wird gezeigt und selbst getastet — mit einer Morsetaste (Leertaste oder Fläche)
+oder mit zwei Tasten für dit und dah.
 
 Dazu: ein Streak, der einen verpassten Tag verzeiht statt ihn zu bestrafen;
 Tonhöhe und Lautstärke einstellbar (gerätespezifisch, nie im Konto); und eine
@@ -70,8 +82,9 @@ Tokens und verlinken zurück in die App. Konzept und Vorgaben:
 ```bash
 npm install
 npm run dev      # Entwicklungsserver (nur die App, ohne /learn/)
-npm test         # Engine- und Generator-Tests (Vitest)
-npm run build    # Typprüfung + Produktionsbuild + Learn-Seiten
+npm test         # alle Tests (Vitest): Engine, Audio, Konto-Client, Server, Werkzeuge
+npm run build    # Typprüfung (App + Functions), Farb- und Schriftwächter,
+                 # Produktionsbuild, Learn-Seiten und deren Gegenprobe
 npm run preview  # dist/ ausliefern -- so ist auch /learn/ zu sehen
 npm run verify:site  # Head-Tags der Startseite, robots.txt, _headers (läuft im Build mit)
 ```
@@ -81,11 +94,33 @@ arbeitet: `npm run build:learn` (setzt einen Vite-Build voraus, weil er nach
 `dist/` schreibt) und `npm run verify:learn` für die SEO-Gegenprobe.
 
 `npm run verify:amber` prüft die Regel „Amber steht nie zweimal in einer View"
-(Guidelines 1.1 §4) am gerenderten Bild: das Skript fährt achtundzwanzig
-Ansichten in einem Browser an und zählt die Flächen. Es setzt einen Build
+(Guidelines 1.1 §4) am gerenderten Bild: das Skript fährt alle Ansichten der App
+in einem Browser an und zählt die Flächen. Es setzt einen Build
 voraus und braucht zwei Dinge aus der Umgebung, nicht aus dem Projekt:
 `playwright-core` (`npm i --no-save playwright-core` — ein Werkzeug, keine
-Abhängigkeit) und den Pfad zu Chromium in `CHROMIUM_PATH`.
+Abhängigkeit; jedes `npm install` räumt es wieder weg) und den Pfad zu Chromium in
+`CHROMIUM_PATH`. Auf dem Mac geht das installierte Chrome:
+`CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`.
+
+Weitere Prüfungen, die nicht im Build laufen:
+
+| Befehl | Prüft | Braucht |
+|---|---|---|
+| `npm run verify:keyboard` | jeden Tastatur-Fall, der je verschluckt wurde (28 Fälle) | Build, Browser |
+| `npm run verify:amber` | „Amber nie zweimal in einer View" | Build, Browser |
+| `npm run verify:contrast` | Kontraste aller Themen gegen WCAG | nichts |
+| `npm run verify:colors` | kein Farbliteral außerhalb der Tokens (läuft im Build mit) | nichts |
+| `npm run verify:fonts` | alle benutzten Zeichen sind in den Schriften (läuft im Build mit) | nichts |
+
+**Tests sind bisher durch nichts erzwungen** — der Cloudflare-Build führt `npm test` nicht
+aus. Vor jedem Merge von Hand: `npm test && npm run build`.
+
+Mit Server lokal (nur für die Konto-Funktion nötig):
+
+```bash
+npx wrangler d1 migrations apply morse-lab --local   # IMMER mit --local
+npm run build && npx wrangler pages dev dist         # http://localhost:8788
+```
 
 ## Aufbau
 
@@ -103,12 +138,26 @@ Abhängigkeit) und den Pfad zu Chromium in `CHROMIUM_PATH`.
 | `src/engine/tempo.ts` | Die Tempo-Progression: wann die Pausen kürzer werden |
 | `src/engine/deviceSettings.ts` | Tonhöhe und Lautstärke dieses Geräts |
 | `src/engine/selection.ts` | Gewichtung nach Schwäche und die Ziehung daraus |
+| `src/engine/bag.ts` | Der Beutel: jedes Zeichen einmal, schwache ein zweites Mal |
+| `src/engine/growth.ts` | Wann ein neues Zeichen dazukommt |
+| `src/engine/learn.ts` | „Learn the sounds": Lernkarten und Echo-Check |
+| `src/engine/sendSession.ts`, `sending.ts` | Die Sende-Übung und das Lesen getasteter Zeichen |
+| `src/engine/variability.ts` | Bewusste Streuung von Tonhöhe und Tempo |
+| `src/engine/sync.ts` | Legt den lokalen und den Kontostand zusammen |
 | `src/engine/session.ts` | Der Loop als reiner Zustandsautomat |
 | `src/audio/player.ts` | Wiedergabe über die Web Audio API |
 | `src/ui/keypad.ts` | Schwelle und Positionen des festen Tastenfelds |
 | `src/ui/` | React-Oberfläche |
-| `content/learn/` | Die Texte des Learn-Bereichs (Markdown mit Frontmatter) |
+| `src/ui/accountApi.ts` | Die Brücke zum Server: Passkey, Sitzung, Abgleich |
+| `public/sw.js` | Service Worker: hält die App offline bereit |
+| `functions/` | Die sieben Endpunkte des optionalen Kontos (Cloudflare Pages Functions) |
+| `migrations/` | Schema der D1-Datenbank |
+| `test/functions/` | Tests für den Server, gegen echtes SQLite |
+| `content/learn/`, `content/legal/` | Die Texte des Learn-Bereichs und der Rechtsseiten (Markdown mit Frontmatter) |
 | `tools/learn/` | Der statische Generator, sein Stylesheet und die Prüfung |
+| `tools/` (übrige) | Prüfwerkzeuge: Farben, Kontrast, Schriften, Kopfdaten, Amber, Tastatur |
+
+Wie die Teile zusammenhängen, steht in [`docs/architektur.md`](./docs/architektur.md).
 
 `src/engine/` ist DOM-frei und ohne Browser testbar. Der Player kennt die Engine,
 die Engine kennt den Player nicht.
@@ -144,3 +193,11 @@ sie nicht vorab an: die App ist offline, die Artikel sind eine Website.
 
 Die verbindlichen Regeln stehen in [CLAUDE.md](./CLAUDE.md) — Timing-Grundsatz,
 Architekturgrenzen, Barrierefreiheit, Leistungsbudget.
+
+| Wo | Was |
+|---|---|
+| [`docs/architektur.md`](./docs/architektur.md) | Bausteine, Datenfluss, Datenmodell, Endpunkte |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Was sich geändert hat |
+| [`docs/qualitaetsrunde.md`](./docs/qualitaetsrunde.md) | Befunde der Qualitätsrunde vom 29.11.2026, erledigt und offen |
+| [`FINDINGS.md`](./FINDINGS.md) | Nebenbefunde aus den Arbeitsrunden |
+| [`HANDOVER.md`](./HANDOVER.md) | Rundenprotokolle und Entscheidungen, neueste zuerst |
