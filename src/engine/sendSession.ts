@@ -359,6 +359,40 @@ export function advanceSend(state: SendSessionState, random: () => number): Send
 }
 
 /**
+ * Setzt eine laufende Einheit auf einen anderen Fortschritt und Kalendertag
+ * -- dasselbe wie `rebaseWordSession` (wordSession.ts) und aus demselben
+ * Grund: die Einheit traegt eine eigene Kopie des Fortschritts, und der
+ * naechste Versuch schriebe eine alte Kopie ueber alles, was inzwischen
+ * anderswo verbucht wurde. Derselbe Weg stellt einen ueber Nacht stehen
+ * gebliebenen Kalendertag nach.
+ *
+ * Phase, Aufgabe, Eingabe, Versuche und die Sitzungs-Schaetzung bleiben. Der
+ * Fortschritt wird unveraendert uebernommen (dieselbe Referenz).
+ *
+ * **Der Vorrat (`pool`) folgt dem neuen Fortschritt**, die laufende Aufgabe
+ * bleibt stehen: hier wird der Vorrat nur fuer die *naechste* Aufgabe gelesen
+ * (`advanceSend`), die laufende braucht ihn nicht. Ein leerer Satz kann keine
+ * Aufgabe stellen -- dann bleibt der bisherige. **Der Klang (`sound`) bleibt
+ * der gezogene**, wie im Wort-Modus.
+ *
+ * Der Rueckgabewert ist identisch (===), wenn sich nichts aendert.
+ */
+export function rebaseSendSession(
+  state: SendSessionState,
+  target: { readonly progress: Progress; readonly today: string },
+): SendSessionState {
+  if (state.progress === target.progress && state.today === target.today) return state;
+
+  const active = target.progress.activeCharacters;
+  return {
+    ...state,
+    pool: active.length === 0 ? state.pool : active,
+    progress: target.progress,
+    today: target.today,
+  };
+}
+
+/**
  * Stellt den Heimton einer laufenden Einheit nach -- **nur auf Stufe 0**,
  * derselbe Mechanismus wie `retuneHomeTone`/`retuneWordHomeTone` und aus
  * demselben Grund: ein gezogener Wert gehoert der Sitzung, ein Heimton dem

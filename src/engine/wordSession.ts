@@ -313,10 +313,58 @@ export function advanceWord(state: WordSessionState, random: () => number): Word
   return {
     ...state,
     prompt: nextPrompt(state.progress, { random, avoid: state.prompt }),
+    // Der Vorrat folgt dem Fortschritt. Ohne `rebaseWordSession` ist das
+    // derselbe Satz wie vorher; danach faellt hier weg, was nur der alten
+    // Aufgabe zuliebe noch tippbar war.
+    pool: state.progress.activeCharacters,
     phase: 'ready',
     typed: '',
     replays: 0,
     promptToneHz: drawPromptTone(state.sound, random),
+  };
+}
+
+/**
+ * Setzt eine laufende Einheit auf einen anderen Fortschritt und Kalendertag.
+ *
+ * Die Einheit traegt eine eigene Kopie des Fortschritts. Wird zwischendurch
+ * anderswo geuebt (Training, Senden, "Add now", Anmeldung), ist diese Kopie
+ * alt -- und das naechste abgeschickte Wort schriebe sie ueber den neuen
+ * Stand. Die UI gleicht deshalb vor dem Weiterueben ab: **es gibt einen
+ * Fortschritt, und der kommt von aussen** (CLAUDE.md 4: Persistenz verliert
+ * keine Nutzerdaten). Derselbe Weg stellt einen ueber Nacht stehen gebliebenen
+ * Kalendertag nach.
+ *
+ * Phase, Aufgabe, Eingabe, Versuche und Zaehler bleiben, wie sie sind. Der
+ * Fortschritt wird unveraendert uebernommen (dieselbe Referenz); den
+ * Tages-Eimer zieht das naechste Verbuchen von selbst nach (`dayFor`).
+ *
+ * **Der Vorrat (`pool`) folgt dem neuen Fortschritt sofort**, die laufende
+ * Aufgabe bleibt aber stehen. Fehlt eines ihrer Zeichen im neuen Satz (er ist
+ * kleiner geworden), bleibt es bis zur naechsten Aufgabe tippbar -- sonst
+ * liesse sich die Aufgabe nicht mehr richtig beantworten. `advanceWord` nimmt
+ * dann genau den Satz des Fortschritts.
+ *
+ * **Der Klang (`sound`) bleibt der gezogene.** Er gehoert der Einheit
+ * (variability.ts); eine anderswo gefallene Tempo-Stufe wirkt hier erst in
+ * der naechsten Einheit.
+ *
+ * Der Rueckgabewert ist identisch (===), wenn sich nichts aendert.
+ */
+export function rebaseWordSession(
+  state: WordSessionState,
+  target: { readonly progress: Progress; readonly today: string },
+): WordSessionState {
+  if (state.progress === target.progress && state.today === target.today) return state;
+
+  const active = target.progress.activeCharacters;
+  const missing = [...new Set(state.prompt)].filter((char) => !active.includes(char));
+
+  return {
+    ...state,
+    pool: missing.length === 0 ? active : [...active, ...missing],
+    progress: target.progress,
+    today: target.today,
   };
 }
 

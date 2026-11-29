@@ -165,7 +165,11 @@ export interface SessionOptions {
 export function createSession(options: SessionOptions): SessionState {
   const pool = options.pool ?? options.progress.activeCharacters;
   if (pool.length === 0) throw new RangeError('Der Zeichensatz darf nicht leer sein');
-  if (options.totalRounds < 1) throw new RangeError('Eine Sitzung braucht mindestens eine Runde');
+  // Auch NaN und unendlich: `NaN < 1` ist falsch, und eine Sitzung mit so
+  // einer Rundenzahl kaeme nie an ihr Ende.
+  if (!Number.isFinite(options.totalRounds) || options.totalRounds < 1) {
+    throw new RangeError('Eine Sitzung braucht mindestens eine Runde');
+  }
 
   // Die Sitzung wird beim Beginn gezaehlt, und der Tages-Eimer zieht auf heute
   // nach -- sonst stuende morgen noch die Quote von gestern unter "Today".
@@ -242,7 +246,9 @@ export function promptFinished(state: SessionState): SessionState {
  * Verbucht die Antwort. `atAudioTime` ist der Zeitpunkt auf der Audio-Uhr --
  * oder `null`, wenn diese Antwort keine ehrliche Reaktionszeit hat (Ruling
  * #103a: ein gepufferter Anschlag aus 'listening'; #103c: eine Antwort ueber
- * das Tastenfeld). Richtig oder falsch wird davon nicht beruehrt.
+ * das Tastenfeld). Richtig oder falsch wird davon nicht beruehrt. Ein nicht
+ * endlicher Zeitpunkt (NaN, unendlich) ist ebenfalls keine Messung und zaehlt
+ * wie `null`.
  *
  * Ausserhalb von 'answering' passiert nichts -- ein zweiter Klick auf dieselbe
  * Antwort darf keinen zweiten Versuch erzeugen.
@@ -259,8 +265,7 @@ export function submitAnswer(
     char: state.prompt,
     answer,
     correct,
-    // Negativ kann sie nicht sein; ein Vorzeichen hier waere ein Uhrenfehler.
-    reactionSeconds: atAudioTime === null ? null : Math.max(0, atAudioTime - state.promptEndsAt),
+    reactionSeconds: reactionBetween(state.promptEndsAt, atAudioTime),
     replays: state.replays,
   };
 
@@ -328,6 +333,15 @@ export function submitAnswer(
     pool: growth.introduced === null ? state.pool : growth.progress.activeCharacters,
     progress: stepped.progress,
   };
+}
+
+/** Die Zeit vom Tonende bis zur Antwort -- oder null, wenn sie nicht messbar ist. */
+function reactionBetween(promptEndsAt: number, atAudioTime: number | null): number | null {
+  if (atAudioTime === null) return null;
+  const seconds = atAudioTime - promptEndsAt;
+  if (!Number.isFinite(seconds)) return null;
+  // Negativ kann sie nicht sein; ein Vorzeichen hier waere ein Uhrenfehler.
+  return Math.max(0, seconds);
 }
 
 /**
@@ -405,6 +419,22 @@ export function retuneHomeTone(state: SessionState, homeToneHz: number): Session
     // mitgehen, sonst behauptet das Eyebrow eine Zahl, die nicht gespielt wird.
     promptToneHz: homeToneHz,
   };
+}
+
+/**
+ * Stellt den Kalendertag einer laufenden Sitzung nach.
+ *
+ * `today` wird beim Anlegen hereingereicht und galt bisher bis zum Ende. Bleibt
+ * die App ueber Nacht offen, wuerde am naechsten Tag fuer gestern verbucht --
+ * und der Streak-Tag von heute fehlte. Die UI reicht deshalb vor dem Ueben den
+ * aktuellen Tag nach; die Engine bleibt dabei ohne Uhr (CLAUDE.md 4).
+ *
+ * Nur der Tag wechselt. Der Tages-Eimer zieht beim naechsten Verbuchen von
+ * selbst nach (`dayFor` in stats.ts). Der Rueckgabewert ist identisch (===),
+ * wenn sich nichts aendert.
+ */
+export function withToday(state: SessionState, today: string): SessionState {
+  return state.today === today ? state : { ...state, today };
 }
 
 export interface SessionSummary {
