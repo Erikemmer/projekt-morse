@@ -241,6 +241,28 @@ export function App() {
   // Fortschritt sichern, sobald er sich geaendert hat -- ausserhalb des Eingabepfads.
   useEffect(() => saveProgressWhenIdle(session.progress), [session.progress]);
 
+  /*
+   * Und beim Verlassen sofort: der Leerlauf-Schreiber oben laeuft vielleicht
+   * nie, wenn die App direkt nach einer Antwort weggewischt wird. `pagehide`
+   * und der Wechsel auf "hidden" sind die letzten Ereignisse, auf die man
+   * sich auf dem Handy verlassen kann; ein synchroner Schreibvorgang dort
+   * liegt nicht auf dem Eingabepfad (CLAUDE.md 7).
+   */
+  const latestProgress = useRef(session.progress);
+  latestProgress.current = session.progress;
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState === 'hidden') saveProgressNow(latestProgress.current);
+    };
+    const flushOnLeave = () => saveProgressNow(latestProgress.current);
+    document.addEventListener('visibilitychange', flush);
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', flush);
+      window.removeEventListener('pagehide', flushOnLeave);
+    };
+  }, []);
+
   // Das Einmal-Flag der Variabilitaets-Zeile sofort schreiben, wie introSeen:
   // wer direkt nach dem Sitzungsstart neu laedt, soll die Zeile kein zweites
   // Mal sehen. Der Leerlauf-Schreiber oben kaeme dafuer zu spaet -- genau so
@@ -847,6 +869,11 @@ export function App() {
   });
 
   const restart = useCallback(() => {
+    // Was zur alten Sitzung gehoerte, endet mit ihr: der laufende Ton und ein
+    // Anschlag, der waehrend des Tons gepuffert wurde -- sonst wuerde er nach
+    // dem ersten Ton der neuen Sitzung als deren Antwort verbucht.
+    playerRef.current?.stop();
+    bufferedKeyRef.current = null;
     setDrillTarget(null);
     setSession((current) =>
       createSession({

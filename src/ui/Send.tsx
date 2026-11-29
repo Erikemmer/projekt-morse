@@ -267,9 +267,16 @@ function SendKey({
       className="send-key"
       data-pressed={pressed}
       disabled={!enabled}
-      onPointerDown={onPress}
+      onPointerDown={(event) => {
+        // Den Zeiger einfangen: ohne das geht ein `pointerup` ausserhalb der
+        // Taste an das Element darunter -- der Ton bliebe haengen und der
+        // naechste Anschlag wuerde verworfen.
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onPress();
+      }}
       onPointerUp={onRelease}
       onPointerCancel={onRelease}
+      onLostPointerCapture={onRelease}
       onBlur={onRelease}
       aria-label="Press and hold to send"
     >
