@@ -67,7 +67,10 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   if (typeof body !== 'object' || body === null) return fail(400, 'malformed body');
 
   const { blob, updatedAt } = body as { blob?: unknown; updatedAt?: unknown };
-  if (typeof blob !== 'object' || blob === null) return fail(400, 'missing blob');
+  // Ein Lernstand ist ein Objekt mit Feldern; eine Liste ist keiner.
+  if (typeof blob !== 'object' || blob === null || Array.isArray(blob)) {
+    return fail(400, 'missing blob');
+  }
 
   /*
    * `updatedAt` kommt vom Client, weil der Merge auf der Uhr des Geraets

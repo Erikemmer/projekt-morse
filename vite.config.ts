@@ -61,7 +61,7 @@ export default defineConfig({
     environment: 'node',
     // Die Engine, und dazu der Learn-Generator: der ist kein Teil der App
     // (er laeuft im Build), liegt deshalb in tools/ -- geprueft wird er
-    // trotzdem, und mit demselben Laeufer.
-    include: ['src/**/*.test.ts', 'tools/**/*.test.mjs'],
+    // trotzdem, und mit demselben Laeufer. Ebenso die Functions (Konto, Sync).
+    include: ['src/**/*.test.ts', 'tools/**/*.test.mjs', 'test/**/*.test.ts'],
   },
 });

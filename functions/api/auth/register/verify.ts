@@ -3,7 +3,9 @@
  *
  * Erst hier entstehen Zeilen in `users` und `credentials`, und zwar in einem
  * `batch`: ein Konto ohne Passkey waere ein Konto, in das niemand mehr
- * hineinkommt.
+ * hineinkommt. Im selben `batch` wird der Flow zur Sitzung. Scheiterte die
+ * Sitzung in einem eigenen Schritt, stuende das Konto schon da, die Antwort
+ * waere aber ein Fehler -- und der naechste Versuch legte ein zweites an.
  *
  * Die Verifikation macht `@simplewebauthn/server` -- die eine genehmigte neue
  * Abhaengigkeit dieser Runde. Handgerollt waere sie die riskantere Wahl: hier
@@ -23,10 +25,21 @@ import type { RegistrationResponseJSON } from '@simplewebauthn/server';
 import type { Env } from '../../../_lib/env';
 import { fail, json, readJson } from '../../../_lib/http';
 import { relyingPartyFor } from '../../../_lib/rp';
-import { base64url, promoteToUser, readFlow } from '../../../_lib/sessions';
+import { base64url, promotionFor, readFlow } from '../../../_lib/sessions';
 
 /** Eine Attestation ist ein paar Kilobyte. 16 KiB ist reichlich Luft. */
 const MAX_BODY_BYTES = 16 * 1024;
+
+/**
+ * Ob ein Schreibfehler eine verletzte Eindeutigkeit ist.
+ *
+ * D1 reicht SQLite-Fehler nur als Text durch ("UNIQUE constraint failed:
+ * users.id"); einen Fehlercode gibt es nicht, also bleibt der Blick in die
+ * Meldung.
+ */
+function isConstraintViolation(error: unknown): boolean {
+  return error instanceof Error && /constraint failed/i.test(error.message);
+}
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const rp = relyingPartyFor(request);
@@ -59,7 +72,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const userId = flow.new_user_id;
 
-  await env.DB.batch([
+  const promotion = await promotionFor(env, flow.id, userId, now);
+  const createAccount = [
     env.DB.prepare('INSERT INTO users (id, created_at) VALUES (?, ?)').bind(userId, now),
     env.DB
       .prepare(
@@ -74,10 +88,23 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         (credential.transports ?? []).join(','),
         now,
       ),
-  ]);
+  ];
 
-  const headers = await promoteToUser(env, flow.id, userId, now);
+  try {
+    await env.DB.batch([...createAccount, ...promotion.statements]);
+  } catch (error) {
+    /*
+     * Dieselbe Registrierung zweimal (Doppelklick, wiederholte Anfrage): die
+     * erste hat Konto und Passkey schon angelegt, die zweite stoesst an deren
+     * Primaerschluessel. Das ist ein Konflikt des Aufrufers, kein Serverfehler.
+     * Alles andere bleibt ein 500 -- eine gestoerte Datenbank soll nicht wie
+     * eine doppelte Anfrage aussehen.
+     */
+    if (isConstraintViolation(error)) return fail(409, 'registration already completed');
+    throw error;
+  }
+
   // Der Rumpf sagt nichts ueber das Konto -- es gibt nichts zu sagen. Die UI
   // braucht nur "es hat geklappt"; alles andere holt sie ueber /api/progress.
-  return json({ ok: true }, 200, headers);
+  return json({ ok: true }, 200, promotion.cookie);
 };

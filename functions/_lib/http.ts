@@ -6,12 +6,16 @@
  * fremde Lerndaten aus. Der Service Worker laesst `/api/` deshalb zusaetzlich
  * ganz in Ruhe (public/sw.js) -- zwei Riegel, weil einer davon irgendwann
  * jemand anfasst.
+ *
+ * Dazu `X-Content-Type-Options: nosniff`: die Antworten sind JSON und sollen
+ * von keinem Browser als etwas anderes gedeutet werden.
  */
 
 /** JSON mit no-store. `null` als Rumpf heisst 204. */
 export function json(body: unknown, status = 200, extraHeaders?: Headers): Response {
   const headers = new Headers(extraHeaders);
   headers.set('cache-control', 'no-store');
+  headers.set('x-content-type-options', 'nosniff');
 
   if (body === null) return new Response(null, { status: 204, headers });
 

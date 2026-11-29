@@ -41,7 +41,7 @@ export interface SessionRow {
   readonly id: string;
   readonly user_id: string | null;
   readonly challenge: string | null;
-  readonly challenge_kind: string | null;
+  readonly challenge_kind: ChallengeKind | null;
   readonly new_user_id: string | null;
   readonly expires_at: number;
 }
@@ -114,6 +114,11 @@ function cookieValue(request: Request): string | null {
  * Antwort. Ein bereits vorhandener Cookie wird dabei ueberschrieben -- wer
  * mitten in einer Sitzung "Create a passkey" drueckt, verliert sie also. Das
  * ist richtig: der Flow endet ohnehin in einer neuen Sitzung.
+ *
+ * Bei der Gelegenheit fliegen alle abgelaufenen Zeilen hinaus. Dieser Aufruf
+ * ist der einzige, der ohne Anmeldung Zeilen anlegt -- raeumt er nicht selbst
+ * auf, waechst die Tabelle mit jedem abgebrochenen Dialog. Der Index
+ * `sessions_by_expiry` macht daraus einen Bereichszugriff, keinen Vollscan.
  */
 export async function startFlow(
   env: Env,
@@ -125,12 +130,15 @@ export async function startFlow(
   const token = randomToken();
   const id = await hashToken(token);
 
-  await env.DB.prepare(
-    `INSERT INTO sessions (id, user_id, challenge, challenge_kind, new_user_id, created_at, expires_at)
-     VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-  )
-    .bind(id, challenge, kind, newUserId, now, now + FLOW_TTL_SECONDS * 1000)
-    .run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now),
+    env.DB
+      .prepare(
+        `INSERT INTO sessions (id, user_id, challenge, challenge_kind, new_user_id, created_at, expires_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, challenge, kind, newUserId, now, now + FLOW_TTL_SECONDS * 1000),
+  ]);
 
   return cookieHeader(token, FLOW_TTL_SECONDS);
 }
@@ -139,9 +147,8 @@ export async function startFlow(
  * Der laufende Flow -- oder `null`.
  *
  * Abgelaufene Zeilen zaehlen als nicht vorhanden **und** werden gleich
- * weggeraeumt: so braucht diese Tabelle keinen Cron. Aufgeraeumt wird immer
- * nur die eigene Zeile; ein globales Aufraeumen auf dem Anfragepfad waere ein
- * Vollscan bei jedem Login.
+ * weggeraeumt: so braucht diese Tabelle keinen Cron. Aufgeraeumt wird hier
+ * nur die eigene Zeile; alle uebrigen abgelaufenen nimmt `startFlow` mit.
  */
 export async function readFlow(
   request: Request,
@@ -184,32 +191,59 @@ async function readRow(request: Request, env: Env): Promise<SessionRow | null> {
     .first<SessionRow>();
 }
 
+/** Was aus einem Flow eine Sitzung macht: die Schreibschritte und der Cookie dazu. */
+export interface Promotion {
+  /** Gehoeren in *einen* `batch` -- siehe `promotionFor`. */
+  readonly statements: D1PreparedStatement[];
+  /** Erst an die Antwort haengen, wenn der `batch` durch ist. */
+  readonly cookie: Headers;
+}
+
 /**
- * Aus dem Flow wird eine angemeldete Sitzung: alte Zeile weg, frische ID.
+ * Bereitet den Wechsel vom Flow zur angemeldeten Sitzung vor, ohne zu schreiben.
  *
- * Die ID wechselt bewusst (Kopf, 4.). Beide Schritte in einem `batch`, damit
- * kein Zustand entsteht, in dem die Challenge noch gilt und die Sitzung schon.
+ * Getrennt von `promoteToUser`, weil die Registrierung dieselben Schritte
+ * zusammen mit dem Anlegen des Kontos in einem einzigen `batch` braucht
+ * (register/verify.ts): sonst kann ein Konto entstehen, zu dem es keine
+ * Sitzung gibt.
+ *
+ * Die ID wechselt bewusst (Kopf, 4.). Beide Schritte gehoeren in einen
+ * `batch`, damit kein Zustand entsteht, in dem die Challenge noch gilt und die
+ * Sitzung schon.
  */
+export async function promotionFor(
+  env: Env,
+  flowId: string,
+  userId: string,
+  now: number,
+): Promise<Promotion> {
+  const token = randomToken();
+  const id = await hashToken(token);
+
+  return {
+    statements: [
+      env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(flowId),
+      env.DB
+        .prepare(
+          `INSERT INTO sessions (id, user_id, challenge, challenge_kind, new_user_id, created_at, expires_at)
+           VALUES (?, ?, NULL, NULL, NULL, ?, ?)`,
+        )
+        .bind(id, userId, now, now + SESSION_TTL_SECONDS * 1000),
+    ],
+    cookie: cookieHeader(token, SESSION_TTL_SECONDS),
+  };
+}
+
+/** Aus dem Flow wird eine angemeldete Sitzung: alte Zeile weg, frische ID. */
 export async function promoteToUser(
   env: Env,
   flowId: string,
   userId: string,
   now: number,
 ): Promise<Headers> {
-  const token = randomToken();
-  const id = await hashToken(token);
-
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(flowId),
-    env.DB
-      .prepare(
-        `INSERT INTO sessions (id, user_id, challenge, challenge_kind, new_user_id, created_at, expires_at)
-         VALUES (?, ?, NULL, NULL, NULL, ?, ?)`,
-      )
-      .bind(id, userId, now, now + SESSION_TTL_SECONDS * 1000),
-  ]);
-
-  return cookieHeader(token, SESSION_TTL_SECONDS);
+  const promotion = await promotionFor(env, flowId, userId, now);
+  await env.DB.batch(promotion.statements);
+  return promotion.cookie;
 }
 
 /**
