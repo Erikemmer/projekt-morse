@@ -28,7 +28,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { MorsePlayer } from '../audio/player';
+import { MorsePlayer, type PlaybackOutcome } from '../audio/player';
 import { encodeChar } from '../engine/alphabet';
 import {
   advanceEcho,
@@ -64,6 +64,7 @@ import {
   reviewCharacters,
   submitAnswer,
   summarize,
+  withToday,
   type CharacterReview,
   type SessionKind,
   type SessionState,
@@ -76,6 +77,7 @@ import {
   beginWordPlayback,
   createWordSession,
   deleteCharacter,
+  rebaseWordSession,
   retuneWordHomeTone,
   submitWord,
   typeCharacter,
@@ -90,6 +92,7 @@ import {
   beginSendPlayback,
   createSendSession,
   deleteTap,
+  rebaseSendSession,
   retuneSendHomeTone,
   sendPlaybackFinished,
   setSendMode as setSendSessionMode,
@@ -241,6 +244,28 @@ export function App() {
   // Fortschritt sichern, sobald er sich geaendert hat -- ausserhalb des Eingabepfads.
   useEffect(() => saveProgressWhenIdle(session.progress), [session.progress]);
 
+  /*
+   * Und beim Verlassen sofort: der Leerlauf-Schreiber oben laeuft vielleicht
+   * nie, wenn die App direkt nach einer Antwort weggewischt wird. `pagehide`
+   * und der Wechsel auf "hidden" sind die letzten Ereignisse, auf die man
+   * sich auf dem Handy verlassen kann; ein synchroner Schreibvorgang dort
+   * liegt nicht auf dem Eingabepfad (CLAUDE.md 7).
+   */
+  const latestProgress = useRef(session.progress);
+  latestProgress.current = session.progress;
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState === 'hidden') saveProgressNow(latestProgress.current);
+    };
+    const flushOnLeave = () => saveProgressNow(latestProgress.current);
+    document.addEventListener('visibilitychange', flush);
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', flush);
+      window.removeEventListener('pagehide', flushOnLeave);
+    };
+  }, []);
+
   // Das Einmal-Flag der Variabilitaets-Zeile sofort schreiben, wie introSeen:
   // wer direkt nach dem Sitzungsstart neu laedt, soll die Zeile kein zweites
   // Mal sehen. Der Leerlauf-Schreiber oben kaeme dafuer zu spaet -- genau so
@@ -270,7 +295,11 @@ export function App() {
   useEffect(() => {
     if (!sessionFinished) return;
     saveProgressNow(session.progress);
-    void pushProgress(session.progress);
+    // Ein Stand kommt nur zurueck, wenn der Push einen ausstehenden Abgleich
+    // nachgeholt hat -- dann zieht die Sitzung nach, wie nach dem Anmelden.
+    void pushProgress(session.progress).then((merged) => {
+      if (merged !== undefined) setSession((current) => ({ ...current, progress: merged }));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionFinished]);
 
@@ -353,9 +382,11 @@ export function App() {
     );
     setSession((current) => beginPlayback(current, handle.endTime));
 
-    // Rueckfall, falls es keinen rAF-Takt gab (Tab im Hintergrund).
-    await handle.finished;
-    setSession(promptFinished);
+    // Rueckfall, falls es keinen rAF-Takt gab (Tab im Hintergrund). Nur ein
+    // echtes Ende zaehlt: ein Replay bricht diese Wiedergabe ab, und dann
+    // laeuft der Ton der neuen noch -- wer jetzt auf "Antworten" schaltete,
+    // verbuchte eine Reaktionszeit von 0 s (Qualitaetsrunde, W1).
+    if ((await handle.finished) === 'ended') setSession(promptFinished);
   }, [schedule, session.promptToneHz, ensurePlayer]);
 
   /**
@@ -375,10 +406,15 @@ export function App() {
       const player = ensurePlayer();
       await player.resume();
       setTonePlaying(true);
+      // 'stopped' heisst: eine neuere Wiedergabe hat diese abgeloest und laeuft
+      // noch -- dann bleibt die Anzeige "spielt" bei ihr, und der Aufrufer
+      // schaltet nicht weiter (W1).
+      let outcome: PlaybackOutcome = 'ended';
       try {
-        await player.play(buildSchedule(char, timing), () => {}, learnToneHz).finished;
+        outcome = await player.play(buildSchedule(char, timing), () => {}, learnToneHz).finished;
+        return outcome;
       } finally {
-        setTonePlaying(false);
+        if (outcome === 'ended') setTonePlaying(false);
       }
     },
     [timing, learnToneHz, ensurePlayer],
@@ -466,7 +502,8 @@ export function App() {
 
     // Kein rAF-Takt und keine Audio-Uhr: dieser Modus misst keine
     // Reaktionszeit, er braucht nur das Ende des Tons (engine/wordSession.ts).
-    await handle.finished;
+    // Bei einem Replay endet erst die neue Wiedergabe (wie im Training, W1).
+    if ((await handle.finished) !== 'ended') return;
     setWords((current) => (current === null ? null : wordPromptFinished(current)));
   }, [wordsSchedule, words?.promptToneHz, ensurePlayer]);
 
@@ -531,6 +568,43 @@ export function App() {
     );
   }, [sendProgress]);
 
+  /*
+   * ... und umgekehrt: aendert sich der Fortschritt der Sitzung anderswo
+   * (Training, Einstellungen, Abgleich mit dem Konto, die jeweils andere
+   * Einheit), ziehen Wort- und Sende-Einheit nach. Ohne das arbeiteten sie auf
+   * der Kopie von ihrem ersten Betreten weiter und ueberschrieben mit dem
+   * naechsten Versuch alles, was seither dazugekommen war (Qualitaetsrunde,
+   * K1). Kommt der Fortschritt aus der Einheit selbst, ist er derselbe -- die
+   * Engine gibt dann dasselbe Objekt zurueck, und nichts rendert neu.
+   */
+  useEffect(() => {
+    const target = { progress: session.progress, today: todayISO() };
+    setWords((current) => (current === null ? null : rebaseWordSession(current, target)));
+    setSend((current) => (current === null ? null : rebaseSendSession(current, target)));
+  }, [session.progress]);
+
+  /*
+   * Der Kalendertag einer offenen Einheit. Er wird beim Anlegen festgehalten;
+   * bleibt die App ueber Nacht offen, wuerde sonst weiter auf gestern verbucht
+   * und der Streak-Tag von heute fehlte (W8). Nachgezogen wird, wenn die App
+   * wieder sichtbar wird -- das ist der Moment, in dem jemand weiteruebt.
+   */
+  useEffect(() => {
+    const catchUp = () => {
+      if (document.visibilityState !== 'visible') return;
+      const today = todayISO();
+      setSession((current) => withToday(current, today));
+      setWords((current) =>
+        current === null ? null : rebaseWordSession(current, { progress: current.progress, today }),
+      );
+      setSend((current) =>
+        current === null ? null : rebaseSendSession(current, { progress: current.progress, today }),
+      );
+    };
+    document.addEventListener('visibilitychange', catchUp);
+    return () => document.removeEventListener('visibilitychange', catchUp);
+  }, []);
+
   /** "Hear it": spielt die Referenz einmal, wie im Training. */
   const playSendReference = useCallback(async () => {
     if (sendSchedule === null || send === null) return;
@@ -540,7 +614,7 @@ export function App() {
     const handle = player.play(sendSchedule, () => {}, send.promptToneHz);
     setSend((current) => (current === null ? null : beginSendPlayback(current)));
 
-    await handle.finished;
+    if ((await handle.finished) !== 'ended') return;
     setSend((current) => (current === null ? null : sendPlaybackFinished(current)));
   }, [sendSchedule, send?.promptToneHz, ensurePlayer]);
 
@@ -756,8 +830,9 @@ export function App() {
     // wird dann eben auf Zuruf (CLAUDE.md 6: selbstgesteuerte Alternative).
     void playCharacter(learnChar)
       .catch(() => undefined)
-      .then(() => {
-        if (!cancelled) setLearn((current) => (current === null ? null : cardHeard(current)));
+      .then((outcome) => {
+        if (cancelled || outcome === 'stopped') return;
+        setLearn((current) => (current === null ? null : cardHeard(current)));
       });
     return () => {
       cancelled = true;
@@ -768,7 +843,10 @@ export function App() {
     if (learnChar === null) return;
     void playCharacter(learnChar)
       .catch(() => undefined)
-      .then(() => setLearn((current) => (current === null ? null : cardHeard(current))));
+      .then((outcome) => {
+        if (outcome === 'stopped') return;
+        setLearn((current) => (current === null ? null : cardHeard(current)));
+      });
   }, [learnChar, playCharacter]);
 
   const playEcho = useCallback(() => {
@@ -777,7 +855,10 @@ export function App() {
     if (prompt === undefined) return;
     void playCharacter(prompt)
       .catch(() => undefined)
-      .then(() => setLearn((current) => (current === null ? null : echoPromptFinished(current))));
+      .then((outcome) => {
+        if (outcome === 'stopped') return;
+        setLearn((current) => (current === null ? null : echoPromptFinished(current)));
+      });
   }, [learn?.echoPrompt, playCharacter]);
 
   const skipLearn = useCallback(() => {
@@ -843,6 +924,11 @@ export function App() {
   });
 
   const restart = useCallback(() => {
+    // Was zur alten Sitzung gehoerte, endet mit ihr: der laufende Ton und ein
+    // Anschlag, der waehrend des Tons gepuffert wurde -- sonst wuerde er nach
+    // dem ersten Ton der neuen Sitzung als deren Antwort verbucht.
+    playerRef.current?.stop();
+    bufferedKeyRef.current = null;
     setDrillTarget(null);
     setSession((current) =>
       createSession({
@@ -1001,14 +1087,15 @@ export function App() {
       const player = ensurePlayer();
       await player.resume();
       setTonePlaying(true);
+      let outcome: PlaybackOutcome = 'ended';
       try {
-        await player.play(buildSchedule(PREVIEW_CHARACTER, timing), () => {}, device.toneHz)
+        outcome = await player.play(buildSchedule(PREVIEW_CHARACTER, timing), () => {}, device.toneHz)
           .finished;
       } catch {
         // Verweigert der Browser den Ton, bleibt der Knopf stehen -- ein
         // zweiter Versuch ist ein Klick, und mehr ist hier nicht zu melden.
       } finally {
-        setTonePlaying(false);
+        if (outcome === 'ended') setTonePlaying(false);
       }
     })();
   }, [ensurePlayer, timing, device.toneHz]);

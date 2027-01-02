@@ -72,13 +72,21 @@ export function defaultDeviceSettings(): DeviceSettings {
   return { toneHz: DEFAULT_TONE_HZ, volume: DEFAULT_VOLUME, theme: DEFAULT_THEME };
 }
 
-/** Eine neue Tonhöhe, in die Spanne gezogen und aufs Raster geschnappt. */
+/**
+ * Eine neue Tonhöhe, in die Spanne gezogen und aufs Raster geschnappt. Ein
+ * nicht endlicher Wert ist keine Tonhöhe -- dann bleibt alles, wie es ist (===).
+ */
 export function withToneHz(settings: DeviceSettings, toneHz: number): DeviceSettings {
+  if (!Number.isFinite(toneHz)) return settings;
   return { ...settings, toneHz: snap(toneHz, TONE_HZ_RANGE, TONE_HZ_STEP) };
 }
 
-/** Eine neue Lautstärke, in die Spanne gezogen und aufs Raster geschnappt. */
+/**
+ * Eine neue Lautstärke, in die Spanne gezogen und aufs Raster geschnappt. Ein
+ * nicht endlicher Wert ändert nichts (===), wie bei `withToneHz`.
+ */
 export function withVolume(settings: DeviceSettings, volume: number): DeviceSettings {
+  if (!Number.isFinite(volume)) return settings;
   return { ...settings, volume: snap(volume, VOLUME_RANGE, VOLUME_STEP) };
 }
 

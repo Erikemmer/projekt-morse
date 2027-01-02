@@ -50,6 +50,27 @@ function sequence(values: number[]): () => number {
   return () => values[Math.min(index++, values.length - 1)];
 }
 
+/**
+ * Gesaete Zufallsquelle (mulberry32) -- viele verschiedene, aber wiederholbare
+ * Folgen. Eine einzelne feste Folge prueft nur einen Mischvorgang; die
+ * Eigenschaften des Beutels muessen fuer jeden gelten.
+ */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function expectNoDirectRepeat(drawn: readonly string[]): void {
+  const repeats = drawn.filter((char, index) => index > 0 && char === drawn[index - 1]);
+  expect(repeats).toEqual([]);
+}
+
 /** Zieht `count` Zeichen am Stueck, reicht Beutel und "avoid" durch. */
 function drawMany(
   pool: readonly string[],
@@ -78,26 +99,47 @@ describe('Der Beutel', () => {
     expect(new Set(drawn)).toEqual(new Set(pool));
   });
 
-  it('zieht kein Zeichen mehr als zweimal in einem Zyklus', () => {
+  it('ein voller Zyklus hat jedes Zeichen einmal, schwache und langsame genau zweimal', () => {
     const progress = weak(slow(progressWith(pool), 'B'), 'A');
-    const drawn = drawMany(pool, progress, sequence([0.4, 0.6, 0.1, 0.9, 0.3, 0.7, 0.5, 0.2]), pool.length);
-
-    const counts = new Map<string, number>();
-    for (const char of drawn) counts.set(char, (counts.get(char) ?? 0) + 1);
-    for (const count of counts.values()) expect(count).toBeLessThanOrEqual(2);
+    // Ein Zyklus ist hier 6 Lose + 2 Zusatzlose = 8 Zuege. Geprueft wird jeder
+    // von 50 Zyklen einzeln, fuer 40 verschiedene Zufallsfolgen.
+    const cycleLength = 8;
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const drawn = drawMany(pool, progress, seeded(seed), cycleLength * 50);
+      for (let start = 0; start < drawn.length; start += cycleLength) {
+        const cycle = drawn.slice(start, start + cycleLength).sort().join('');
+        expect(cycle).toBe('AABBCDEF');
+      }
+    }
   });
 
   it('zieht kein Zeichen zweimal hintereinander -- auch nicht ueber die Zyklusgrenze', () => {
     const progress = weak(slow(progressWith(pool), 'B'), 'A');
-    // Drei volle Zyklen, mit einer Zufallsfolge, die staendig an ihr Ende laeuft
-    // und dann wiederholt -- der Fall, der eine Wiederholung an der Naht am
-    // ehesten produzieren wuerde.
-    const random = sequence([0.99, 0.01, 0.5]);
-    const drawn = drawMany(pool, progress, random, pool.length * 3);
-
-    for (let i = 1; i < drawn.length; i += 1) {
-      expect(drawn[i]).not.toBe(drawn[i - 1]);
+    for (let seed = 1; seed <= 200; seed += 1) {
+      expectNoDirectRepeat(drawMany(pool, progress, seeded(seed), 8 * 25));
     }
+    // Dazu die Folge, die staendig an ihr Ende laeuft und dann wiederholt.
+    expectNoDirectRepeat(drawMany(pool, progress, sequence([0.99, 0.01, 0.5]), pool.length * 3));
+  });
+
+  it('wiederholt nicht an der Naht, wenn das einzige Zusatzlos das letzte der ersten Haelfte ist (W9)', () => {
+    // Die typische Speed round: ein langsames Zeichen plus zwei Kontrastzeichen.
+    // Ein Zyklus ist E, T, K + K. Faellt K ans Ende der ersten Haelfte, stand
+    // es frueher zweimal direkt hintereinander.
+    const speedPool = ['E', 'T', 'K'];
+    const progress = slow(progressWith(speedPool), 'K');
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const drawn = drawMany(speedPool, progress, seeded(seed), 4 * 100);
+      expectNoDirectRepeat(drawn);
+      // Die Reparatur darf kein Los kosten: weiterhin K doppelt, E und T einfach.
+      expect(drawn.slice(0, 4).sort().join('')).toBe('EKKT');
+    }
+  });
+
+  it('liefert auch dann nur Zeichen aus dem Pool, wenn die Zufallsquelle genau 1 liefert', () => {
+    const progress = weak(progressWith(pool), 'A');
+    const drawn = drawMany(pool, progress, () => 1, 14);
+    for (const char of drawn) expect(pool).toContain(char);
   });
 
   it('ist bei gegebener Zufallsfolge deterministisch', () => {

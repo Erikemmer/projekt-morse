@@ -11,8 +11,13 @@
  * leeres Geruest.
  *
  * Strategie:
- * - Navigation (das HTML): Netz zuerst, Cache als Rueckfall. So kommt ein
- *   Deploy sofort an, und offline traegt der letzte bekannte Stand.
+ * - Navigation zur App-Shell ('/' und '/index.html'): Netz zuerst, Cache als
+ *   Rueckfall. So kommt ein Deploy sofort an, und offline traegt der letzte
+ *   bekannte Stand. Gecacht wird sie unter '/'.
+ * - Jede andere Navigation (Learn-Bereich, Impressum, Datenschutz): ein
+ *   eigenes Dokument unter seiner eigenen Adresse, stale-while-revalidate wie
+ *   der Rest. Liegt offline nichts vor, traegt die App-Shell -- so war es
+ *   fuer unbekannte Adressen schon immer.
  * - /assets/ (von Vite gehasht, also unveraenderlich): Cache zuerst. Ein
  *   neuer Build referenziert neue Dateinamen, alte Eintraege veralten nie
  *   inhaltlich -- sie werden nur beim Versionswechsel aufgeraeumt.
@@ -22,8 +27,9 @@
  *   der Rest, aber ausdruecklich *nicht* im Vorab-Cache (CONCEPT-LEARN §3).
  *   Zwei Gruende, und der zweite ist der wichtigere: die redaktionellen Seiten
  *   sind nicht Teil der Offline-App, und ihr HTML ist **nicht die App-Shell**.
- *   Die Navigationsbehandlung legt jede Seite unter '/' ab -- eine Learn-Seite
- *   dort hiesse, dass die App offline als Artikel startet.
+ *   Unter '/' liegt deshalb nur, was wirklich von '/' kam -- eine Learn- oder
+ *   Rechtsseite dort hiesse, dass die App offline als Artikel startet (so
+ *   geschehen mit dem Impressum, Qualitaetsrunde W2).
  *
  * Fremde Herkuenfte fasst er nicht an -- es gibt keine (CLAUDE.md 2.5).
  *
@@ -33,8 +39,10 @@
  * ohne Origin-Header geholt hat, sobald der Server 'Vary: Origin' setzt --
  * genau so gefunden mit dem Vite-Preview-Server.
  *
- * VERSION bei Aenderungen an dieser Datei hochzaehlen: activate raeumt dann
- * alle Caches der alten Versionen weg.
+ * VERSION wird nicht von Hand gepflegt: der Build leitet sie aus den Namen
+ * der gehashten Assets ab (vite.config.ts). Ein neuer Build mit anderen Assets
+ * heisst neuer Cache, und activate raeumt die Caches der alten Versionen weg.
+ * Eine Aenderung allein an dieser Datei aendert die Version also nicht.
  */
 
 // Beide Marker ersetzt der Build (vite.config.ts). Unersetztes laesst den
@@ -51,11 +59,20 @@ const MATCH_OPTIONS = { ignoreVary: true };
  * Der Learn-Bereich gehoert bewusst nicht dazu (siehe Kopfkommentar). */
 const PRECACHE = ['/', '/manifest.webmanifest', '/icons/icon-192.png', ...BUILD_ASSETS];
 
-/** Die zwei Wurzeln des Learn-Bereichs (CONCEPT-LEARN §2). */
-const LEARN_PREFIXES = ['/learn/', '/de/lernen/'];
+/** Der Schluessel, unter dem die App-Shell im Cache liegt. */
+const APP_SHELL = '/';
 
-function isLearnPath(pathname) {
-  return LEARN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+/** Die Adressen, unter denen der Server die App-Shell ausliefert. */
+const APP_SHELL_PATHS = ['/', '/index.html'];
+
+/**
+ * Ein Schreibvorgang in den Cache, der nie als unbehandelte Ablehnung endet:
+ * ein volles Kontingent darf die Antwort nicht gefaehrden -- sie ist dann
+ * eben nicht gecacht. Der Rueckgabewert geht an waitUntil, damit der Browser
+ * den Worker nicht beendet, bevor der Eintrag geschrieben ist.
+ */
+function putQuietly(cache, key, response) {
+  return cache.put(key, response).catch(() => undefined);
 }
 
 self.addEventListener('install', (event) => {
@@ -100,59 +117,81 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     /*
-     * Learn-Seiten sind eigene Dokumente und nicht die App-Shell -- sie
-     * duerfen deshalb nicht durch networkFirstNavigation laufen, die alles
-     * unter '/' ablegt. Sie nehmen denselben Weg wie die uebrigen statischen
-     * Dateien: aus dem Cache, wenn es einen Eintrag gibt, sonst aus dem Netz,
-     * und im Hintergrund auffrischen (CONCEPT-LEARN §3).
+     * Nur die App-Shell selbst laeuft durch networkFirstNavigation und landet
+     * unter '/'. Alles andere -- Learn-Seiten, Impressum, Datenschutz -- sind
+     * eigene Dokumente: sie nehmen denselben Weg wie die uebrigen statischen
+     * Dateien, unter ihrer eigenen Adresse (CONCEPT-LEARN §3).
      */
     event.respondWith(
-      isLearnPath(url.pathname) ? staleWhileRevalidate(request) : networkFirstNavigation(request),
+      APP_SHELL_PATHS.includes(url.pathname)
+        ? networkFirstNavigation(event)
+        : documentNavigation(event),
     );
     return;
   }
 
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(cacheFirst(request));
+    event.respondWith(cacheFirst(event));
     return;
   }
 
-  event.respondWith(staleWhileRevalidate(request));
+  event.respondWith(staleWhileRevalidate(event));
 });
 
-async function networkFirstNavigation(request) {
+async function networkFirstNavigation(event) {
   const cache = await caches.open(CACHE);
   try {
-    const response = await fetch(request);
-    // Jede Navigation, die hier ankommt, ist dieselbe App-Shell (der
-    // Learn-Bereich nimmt oben schon einen anderen Weg); gecacht wird sie
-    // deshalb unter '/'.
-    if (response.ok) cache.put('/', response.clone());
+    const response = await fetch(event.request);
+    // Hier kommt nur die App-Shell an ('/' oder '/index.html', siehe
+    // fetch-Handler); gecacht wird sie unter dem einen Schluessel '/'.
+    if (response.ok) event.waitUntil(putQuietly(cache, APP_SHELL, response.clone()));
     return response;
   } catch {
-    const cached = await cache.match('/', MATCH_OPTIONS);
+    const cached = await cache.match(APP_SHELL, MATCH_OPTIONS);
     if (cached) return cached;
     throw new Error('offline und noch nie geladen');
   }
 }
 
-async function cacheFirst(request) {
+/**
+ * Navigation zu einem Dokument, das nicht die App-Shell ist.
+ *
+ * Ist weder ein Cache-Eintrag noch das Netz da, traegt die App-Shell: eine
+ * unbekannte Adresse hat offline schon immer die App gezeigt, und das ist
+ * besser als die Fehlerseite des Browsers. Umgekehrt gilt das nicht -- unter
+ * '/' wird hier nie geschrieben.
+ */
+async function documentNavigation(event) {
+  const response = await staleWhileRevalidate(event);
+  if (response.type !== 'error') return response;
   const cache = await caches.open(CACHE);
-  const cached = await cache.match(request, MATCH_OPTIONS);
+  const shell = await cache.match(APP_SHELL, MATCH_OPTIONS);
+  if (shell) return shell;
+  throw new Error('offline und noch nie geladen');
+}
+
+async function cacheFirst(event) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(event.request, MATCH_OPTIONS);
   if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) cache.put(request, response.clone());
+  const response = await fetch(event.request);
+  if (response.ok) event.waitUntil(putQuietly(cache, event.request, response.clone()));
   return response;
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(event) {
+  const request = event.request;
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request, MATCH_OPTIONS);
   const refresh = fetch(request)
     .then((response) => {
-      if (response.ok) cache.put(request, response.clone());
+      if (response.ok) event.waitUntil(putQuietly(cache, request, response.clone()));
       return response;
     })
     .catch(() => undefined);
+  // Die Auffrischung laeuft weiter, nachdem die Antwort aus dem Cache schon
+  // unterwegs ist -- ohne waitUntil duerfte der Browser den Worker vorher
+  // beenden.
+  event.waitUntil(refresh);
   return cached ?? (await refresh) ?? Response.error();
 }

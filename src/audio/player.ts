@@ -19,21 +19,29 @@ import { DEFAULT_TONE_HZ, DEFAULT_VOLUME, TONE_RAMP_SECONDS, VOLUME_RANGE } from
 export interface PlayerOptions {
   /** Tonhoehe in Hz. Default: DEFAULT_TONE_HZ aus der Engine. */
   frequency?: number;
-  /** Lautstaerke, 0..1. */
+  /** Lautstaerke innerhalb von VOLUME_RANGE (settings.ts); ausserhalb wird geklemmt. */
   volume?: number;
   /**
    * Ein- und Ausblendzeit pro Ton in Sekunden. Ohne Rampe knackt jeder
-   * Tonanfang hoerbar; 5 ms sind ueblich und veraendern das Timing nicht,
-   * weil sie innerhalb der Tondauer liegen.
+   * Tonanfang hoerbar; der Default (TONE_RAMP_SECONDS, 8 ms) veraendert das
+   * Timing nicht, weil die Rampe innerhalb der Tondauer liegt.
    */
   rampSeconds?: number;
 }
 
+/** Wie eine Wiedergabe aufgehoert hat: von selbst oder durch Abbruch. */
+export type PlaybackOutcome = 'ended' | 'stopped';
+
 export interface PlaybackHandle {
   /** Bricht die Wiedergabe ab. Mehrfacher Aufruf ist unschaedlich. */
   stop(): void;
-  /** Erfuellt sich am Ende der Zeitachse -- oder bei stop(). */
-  finished: Promise<void>;
+  /**
+   * Erfuellt sich am Ende der Zeitachse mit `'ended'` -- oder beim Abbruch
+   * (stop(), ein weiteres play()) mit `'stopped'`. Wer nach dem Ton etwas
+   * freischaltet, muss die beiden unterscheiden: ein abgebrochener Ton ist
+   * nicht zu Ende gehoert.
+   */
+  finished: Promise<PlaybackOutcome>;
   /**
    * Start des ersten Tons auf der Audio-Uhr (`AudioContext.currentTime`).
    *
@@ -52,6 +60,14 @@ const SCHEDULER_INTERVAL_MS = 100;
 /** Vorlauf vor dem ersten Ton, damit auch der erste sauber geplant ist. */
 const START_OFFSET_SECONDS = 0.1;
 
+/**
+ * Zuschlag auf die Ausblendrampe, bevor der Ausgang einer abgebrochenen
+ * Wiedergabe getrennt wird. Der Timer laeuft auf der Uhr des Main-Threads,
+ * die Rampe auf der Audio-Uhr; der Zuschlag stellt sicher, dass die Rampe
+ * sicher vorbei ist. Zu spaet schadet nicht -- der Ausgang steht dann auf null.
+ */
+const DISCONNECT_MARGIN_MS = 20;
+
 export class MorsePlayer {
   private context: AudioContext | null = null;
   private readonly frequency: number;
@@ -61,15 +77,17 @@ export class MorsePlayer {
   private keyed: { oscillator: OscillatorNode; envelope: GainNode; downAt: number } | null = null;
 
   /**
-   * Die Lautstaerke, 0..1 -- als einziger Wert hier veraenderlich.
+   * Die Lautstaerke (VOLUME_RANGE aus settings.ts) -- als einziger Wert hier
+   * veraenderlich.
    *
    * Der Player lebt so lange wie die Seite (an ihm haengt der AudioContext),
    * die Einstellung darf sich dazwischen aendern. Ein neuer Player je
    * Lautstaerke haette einen neuen Kontext -- und damit eine neue Uhr, auf der
    * keine Reaktionszeit mehr vergleichbar waere (CLAUDE.md 2.1).
    *
-   * Gesetzt wird sie vor dem naechsten `play()`; ein laufender Ton behaelt
-   * seine Huellkurve, weil sie auf der Audio-Uhr schon geplant ist.
+   * Gesetzt wird sie vor dem naechsten `play()`; eine laufende Wiedergabe
+   * behaelt bis zu ihrem Ende den Wert, mit dem sie begonnen hat -- sonst
+   * spraenge die Lautstaerke mitten im Wort.
    */
   private currentVolume: number;
 
@@ -103,10 +121,14 @@ export class MorsePlayer {
    *
    * Muss aus einer echten Nutzergeste heraus laufen -- Browser starten Audio
    * sonst nicht. Deshalb ruft die UI das beim Klick auf "Abspielen" auf.
+   *
+   * Geweckt wird in jedem Zustand ausser `running`: iOS kennt neben
+   * `suspended` auch `interrupted` (nach Anruf oder Siri), und ein Kontext,
+   * der dort stehen bleibt, liesse die Wiedergabe fuer immer haengen.
    */
   async resume(): Promise<void> {
     this.context ??= new AudioContext();
-    if (this.context.state === 'suspended') await this.context.resume();
+    if (this.context.state !== 'running') await this.context.resume();
   }
 
   /**
@@ -120,7 +142,9 @@ export class MorsePlayer {
     onProgress?: (elapsedSeconds: number) => void,
     frequencyHz?: number,
   ): PlaybackHandle {
-    this.stop();
+    // Nur die Wiedergabe abloesen -- ein gehaltener Tast-Ton gehoert nicht
+    // dazu (siehe keyDown()).
+    this.stopPlayback();
 
     const context = this.context;
     if (context === null) {
@@ -130,10 +154,14 @@ export class MorsePlayer {
     const startTime = context.currentTime + START_OFFSET_SECONDS;
     let nextIndex = 0;
     let stopped = false;
-    let resolveFinished: () => void;
-    const finished = new Promise<void>((resolve) => {
+    let resolveFinished: (outcome: PlaybackOutcome) => void;
+    const finished = new Promise<PlaybackOutcome>((resolve) => {
       resolveFinished = resolve;
     });
+    // Einmal je Wiedergabe gelesen: der Planer legt Toene nach, waehrend sie
+    // laeuft, und alle sollen gleich laut sein.
+    const volume = this.currentVolume;
+    const toneHz = frequencyHz ?? this.frequency;
 
     const master = context.createGain();
     master.gain.value = 1;
@@ -145,7 +173,7 @@ export class MorsePlayer {
         const tone = schedule.tones[nextIndex];
         const toneStart = startTime + tone.start;
         if (toneStart > horizon) break;
-        this.scheduleTone(context, master, toneStart, tone.duration, frequencyHz ?? this.frequency);
+        this.scheduleTone(context, master, toneStart, tone.duration, toneHz, volume);
         nextIndex += 1;
       }
     };
@@ -171,14 +199,18 @@ export class MorsePlayer {
       progressFrame = requestAnimationFrame(tick);
     }
 
-    const finish = () => {
-      if (stopped) return;
+    const settle = (outcome: PlaybackOutcome) => {
       stopped = true;
       clearInterval(timer);
       if (progressFrame) cancelAnimationFrame(progressFrame);
-      master.disconnect();
       this.current = null;
-      resolveFinished();
+      resolveFinished(outcome);
+    };
+
+    const finish = () => {
+      if (stopped) return;
+      master.disconnect();
+      settle('ended');
     };
 
     const abort = () => {
@@ -188,15 +220,29 @@ export class MorsePlayer {
       master.gain.cancelScheduledValues(now);
       master.gain.setValueAtTime(master.gain.value, now);
       master.gain.linearRampToValueAtTime(0, now + this.rampSeconds);
-      finish();
+      // Getrennt wird erst, wenn die Rampe vorbei ist -- sofort getrennt waere
+      // sie nie zu hoeren. Der Timer loest keinen Ton aus, er raeumt nur ab;
+      // das Versprechen wartet nicht auf ihn.
+      setTimeout(() => master.disconnect(), this.rampSeconds * 1000 + DISCONNECT_MARGIN_MS);
+      settle('stopped');
     };
 
     this.current = { stop: abort };
     return { stop: abort, finished, startTime, endTime: startTime + schedule.duration };
   }
 
-  /** Bricht eine laufende Wiedergabe ab. */
+  /**
+   * Bringt alles zum Schweigen: bricht eine laufende Wiedergabe ab und
+   * beendet einen gehaltenen Tast-Ton (wie `keyUp()`). Die UI ruft das beim
+   * Aufraeumen -- danach darf nichts mehr klingen.
+   */
   stop(): void {
+    this.stopPlayback();
+    this.keyUp();
+  }
+
+  /** Bricht nur die laufende `play()`-Wiedergabe ab. */
+  private stopPlayback(): void {
     this.current?.stop();
     this.current = null;
   }
@@ -301,6 +347,7 @@ export class MorsePlayer {
     startTime: number,
     duration: number,
     frequencyHz: number,
+    volume: number,
   ): void {
     // Die Rampen muessen in den Ton passen, sonst ueberlappen sie sich.
     const ramp = Math.min(this.rampSeconds, duration / 3);
@@ -312,8 +359,8 @@ export class MorsePlayer {
 
     const envelope = context.createGain();
     envelope.gain.setValueAtTime(0, startTime);
-    envelope.gain.linearRampToValueAtTime(this.currentVolume, startTime + ramp);
-    envelope.gain.setValueAtTime(this.currentVolume, endTime - ramp);
+    envelope.gain.linearRampToValueAtTime(volume, startTime + ramp);
+    envelope.gain.setValueAtTime(volume, endTime - ramp);
     envelope.gain.linearRampToValueAtTime(0, endTime);
 
     oscillator.connect(envelope);

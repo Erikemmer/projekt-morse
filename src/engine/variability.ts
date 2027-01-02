@@ -22,7 +22,7 @@
  *   eine Forschungsfrage -- erst mal werden keine Zahlen vermischt.
  */
 
-import { DEFAULT_TONE_HZ } from './settings';
+import { CHARACTER_WPM, DEFAULT_TONE_HZ } from './settings';
 import type { Progress } from './stats';
 
 /** Ab so vielen aktiven Zeichen streut die Tonhoehe zwischen Sitzungen (Stufe 1). */
@@ -114,8 +114,12 @@ export function drawSessionSound(
   const band = stage === 1 ? SESSION_TONE_HZ : PROMPT_TONE_HZ;
   const sessionToneHz = drawToneHz(band, random);
 
+  // Nach oben am Zeichentempo gedeckelt: darueber muessten die Pausen kuerzer
+  // als null sein. Nahe am Deckel streut das Tempo deshalb nur noch abwaerts.
   const effectiveWpm =
-    stage === 1 ? base : base * (1 + EFFECTIVE_WPM_JITTER * (2 * random() - 1));
+    stage === 1
+      ? base
+      : Math.min(CHARACTER_WPM, base * (1 + EFFECTIVE_WPM_JITTER * (2 * random() - 1)));
 
   return { stage, sessionToneHz, effectiveWpm };
 }

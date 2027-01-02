@@ -176,5 +176,41 @@ describe('decodeSend: Randfaelle', () => {
     const decode = decodeSend([{ downAt: 0, upAt: 0 }], DIT);
     expect(decode.pattern).toBe('.');
     expect(decode.usedSessionEstimate).toBe(true);
+    // Ein dit der Laenge null ist keine Messung: das Tempo kommt dann aus der
+    // Sitzungs-Schaetzung. 60 ms dit sind 20 WpM (PARIS: 1,2 / dit).
+    expect(decode.wpm).toBeCloseTo(20, 9);
+    expect(decode.gapRatio).toBeNull();
+  });
+
+  it('liefert auch bei mehreren Druecken der Dauer 0 nur endliche Zahlen', () => {
+    // Zwei Nulldruecke im Abstand von 60 ms: Pause genau ein (geschaetztes) dit.
+    const decode = decodeSend(
+      [
+        { downAt: 0, upAt: 0 },
+        { downAt: 0.06, upAt: 0.06 },
+      ],
+      DIT,
+    );
+    expect(decode.pattern).toBe('..');
+    expect(decode.wpm).toBeCloseTo(20, 9);
+    expect(decode.gapRatio).toBeCloseTo(1, 9);
+    expect(decode.dahDitRatio).toBeNull();
+  });
+
+  it('bleibt endlich, wenn die Sitzungs-Schaetzung selbst unbrauchbar ist', () => {
+    // Eine Historie aus lauter Nulldruecken ergaebe den Median 0.
+    for (const estimate of [0, Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const decode = decodeSend(
+        [
+          { downAt: 0, upAt: 0 },
+          { downAt: 0.06, upAt: 0.06 },
+        ],
+        estimate,
+      );
+      expect(Number.isFinite(decode.wpm)).toBe(true);
+      expect(Number.isFinite(decode.gapRatio)).toBe(true);
+      // Ohne brauchbare Schaetzung gilt das Zieldit: 20 WpM.
+      expect(decode.wpm).toBeCloseTo(20, 9);
+    }
   });
 });

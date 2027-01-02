@@ -80,6 +80,7 @@ check(!/<html/i.test(robots), 'robots.txt ist HTML');
 
 const headers = (await exists('_headers')) ? await readFile(join(DIST, '_headers'), 'utf8') : '';
 check(/^\/assets\/\*\n\s+Cache-Control: .*immutable/m.test(headers), '_headers: /assets/* ohne immutable');
+check(/^\/\*\n(?:\s+.*\n)*?\s+X-Content-Type-Options: nosniff/m.test(headers), '_headers: /* ohne nosniff');
 
 if (problems.length > 0) {
   console.error('Startseite: Pflichten verletzt:');

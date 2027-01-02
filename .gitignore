@@ -6,3 +6,11 @@ dist/
 .DS_Store
 *.local
 __pycache__/
+# Vorbeugend: lokale Geheimnisse (wrangler liest .dev.vars, Vite liest .env*)
+# und Abfall von Testlaeufen. Nichts davon gibt es heute.
+.dev.vars
+.env
+.env.*
+!.env.example
+coverage/
+*.log

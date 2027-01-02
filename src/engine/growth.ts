@@ -63,10 +63,10 @@ export function isReadyToGrow(progress: Progress): boolean {
   if (nextCandidate(progress) === null) return false;
   if (progress.answersSinceGrowth < GROWTH_LOCKOUT_ANSWERS) return false;
 
-  // (a) Das Fenster muss voll sein: 27 von 30 sind belastbar, 9 von 10 nicht.
-  const window = progress.recentAnswers;
-  if (window.length < RECENT_ANSWER_WINDOW) return false;
-  const windowAccuracy = window.filter(Boolean).length / window.length;
+  // (a) Das Fenster muss voll sein: 26 von 30 sind belastbar, 9 von 10 nicht.
+  const recent = progress.recentAnswers;
+  if (recent.length < RECENT_ANSWER_WINDOW) return false;
+  const windowAccuracy = recent.filter(Boolean).length / recent.length;
   if (windowAccuracy < GROWTH_WINDOW_ACCURACY) return false;
 
   // (b) und (c) je aktivem Zeichen.

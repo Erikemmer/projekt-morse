@@ -9,7 +9,7 @@ die Beschreibung davon, *wie* hier gearbeitet wird — nie *was* gebaut wird.
 
 Ein adaptiver Morse-Trainer im Browser. Kernloop: **hören → tippen → Feedback.**
 Ziel ist Kopfhören (das Zeichen als Klang erkennen), nicht das Abzählen von Punkten
-und Strichen. Läuft vollständig lokal, ohne Konto, ohne Server.
+und Strichen. Läuft vollständig auf dem Gerät; ein Konto ist optional (siehe 2.5).
 
 ## 2. Produktphilosophie (nicht verhandelbar)
 
@@ -27,6 +27,12 @@ und Strichen. Läuft vollständig lokal, ohne Konto, ohne Server.
    dabei accountfähig: eine spätere Freemium-Option ist eine bewusst offene Tür,
    kein Widerspruch. Also nichts bauen, das einen Account *voraussetzt* — und nichts,
    das einen später unmöglich macht.
+
+   **Stand (Faktennotiz der Qualitätsrunde 29.11.2026, Wortlaut vom Owner zu bestätigen):**
+   das optionale Passkey-Konto ist gebaut (`functions/`, `src/ui/Account.tsx`). Der
+   Grundsatz gilt in dieser Form weiter: ohne Konto kein Aufruf an den Server und kein
+   Cookie; mit Konto genau **ein** Sitzungs-Cookie; nichts im Training setzt ein Konto
+   voraus.
 6. **Wissenschaftliche Ehrlichkeit.** Ist eine Metrik ein Näherungswert, wird sie in
    der UI als solcher benannt. Jede Zahl auf dem Bildschirm ist eine Behauptung.
 7. **Barrierefreiheit von vorn**, nicht als Folge-Ticket. Ein Audio-Trainer braucht
@@ -70,21 +76,48 @@ Nicht still auflösen.
 
 ## 3. Repo-Fakten
 
+**Zum Einstieg zuerst lesen:** [`docs/architektur.md`](./docs/architektur.md) (Bausteine,
+Datenfluss, Datenmodell, Endpunkte) und der oberste Block in [`HANDOVER.md`](./HANDOVER.md)
+(letzter Stand). Offene Befunde: [`docs/qualitaetsrunde.md`](./docs/qualitaetsrunde.md) und
+[`FINDINGS.md`](./FINDINGS.md).
+
 - **Stack:** Vite + React + TypeScript (`strict`). Kein Framework darüber hinaus.
-- **Tests:** `npm test` (Vitest). `npm run build` typprüft und baut.
+  Ausgeliefert über Cloudflare Pages; für das optionale Konto Pages Functions und eine
+  D1-Datenbank.
+- **Tests:** `npm test` (Vitest) — Engine, Audio, Konto-Client, Server, Werkzeuge.
+  `npm run build` typprüft und baut, führt die Tests aber **nicht** aus: vor jedem Merge
+  beides laufen lassen. Browser-Prüfungen von Hand: `npm run verify:keyboard`,
+  `npm run verify:amber` (siehe README).
 - **Layout:**
-  - `src/engine/` — Alphabet, Farnsworth-Timing, Zeitachse. **DOM-frei, rein, testbar.**
+  - `src/engine/` — Alphabet, Farnsworth-Timing, Zeitachse, Auswahl, Statistik, Streak,
+    Zustandsautomaten der Modi, Abgleich. **DOM-frei, rein, testbar.**
   - `src/audio/` — Web-Audio-Wiedergabe. Kennt die Engine, nicht die UI.
-  - `src/ui/` — React-Komponenten. Rendern Zustand, enthalten keine Logik.
-  - `content/learn/` — die Texte des Learn-Bereichs (Markdown mit Frontmatter).
+  - `src/ui/` — React-Komponenten. Rendern Zustand, enthalten keine Logik. Dazu die
+    Brücken zu Speicher (`progressStorage.ts`, `deviceStorage.ts`) und Server
+    (`accountApi.ts`).
+  - `public/sw.js` — Service Worker (App offline). Fasst `/api/` nie an.
+  - `functions/` — die Endpunkte unter `/api/` (Passkey, Sitzung, Lernstand, Konto
+    löschen). **Jede Datei dort ist eine mögliche Route** — Tests liegen deshalb in
+    `test/functions/`.
+  - `migrations/` — Schema der D1-Datenbank. **Nie ohne `--local` gegen die Datenbank
+    migrieren**; die Produktionsdatenbank ändert nur der Owner.
+  - `content/learn/`, `content/legal/` — die Texte des Learn-Bereichs und der
+    Rechtsseiten (Markdown mit Frontmatter).
   - `tools/learn/` — der statische Generator daraus, sein Stylesheet, seine Tests.
     Läuft im Build, nicht in der App.
+  - `tools/` (übrige) — Prüfwerkzeuge für Farben, Kontrast, Schriften, Kopfdaten,
+    Amber-Regel und Tastatur.
 - **Der Learn-Bereich ist redaktioneller Inhalt, kein Code.** Die Texte in
-  `content/learn/` gehören dem Konzept-Owner (Fable). Sie werden **nicht
-  umgeschrieben** — echte Tippfehler ausgenommen, und die werden gemeldet.
+  `content/learn/` und `content/legal/` gehören dem Konzept-Owner (Fable). Sie werden
+  **nicht umgeschrieben** — echte Tippfehler ausgenommen, und die werden gemeldet.
   Struktur, IA und SEO-Pflichten stehen in [`docs/CONCEPT-LEARN.md`](./docs/CONCEPT-LEARN.md).
 - **Abhängigkeiten:** möglichst null neue. Jede neue braucht eine Begründung im PR.
-  Bisher genehmigt: `marked` als devDependency für den Learn-Generator.
+  Im Einsatz: `react`, `react-dom`; `@simplewebauthn/server` für die Passkey-Prüfung in
+  den Functions; als Entwicklungswerkzeuge `vite`, `vitest`, `typescript`, `marked`
+  (Learn-Generator) und die Typpakete. `playwright-core` ist bewusst keine Abhängigkeit
+  (`npm i --no-save`).
+- **Veröffentlichen:** ein Push auf `main` geht über Cloudflare Pages direkt auf
+  morse-lab.com. Also nie auf `main` arbeiten; Merge ist eine Entscheidung des Owners.
 
 ## 4. Architekturregeln
 
@@ -148,7 +181,7 @@ oder in einem Worker.
 1. Jedes Akzeptanzkriterium erfüllt und einzeln bestätigt.
 2. `npm test` und `npm run build` grün.
 3. Timing-Budget geprüft.
-4. Doku und Changelog aktuell.
+4. Doku und [`CHANGELOG.md`](./CHANGELOG.md) aktuell.
 5. Keine unbeteiligten Dateien geändert.
 
 "Veröffentlicht" gehört nicht zu Done. Release ist eine menschliche Entscheidung.

@@ -11,7 +11,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { GROWTH_LOCKOUT_ANSWERS } from './growth';
-import { CHARACTER_ORDER, STARTING_EFFECTIVE_WPM } from './settings';
+import { advance, beginPlayback, createSession, promptFinished, submitAnswer } from './session';
+import { CHARACTER_ORDER, STARTING_CHARACTERS, STARTING_EFFECTIVE_WPM } from './settings';
 import {
   RECENT_ANSWER_WINDOW,
   emptyProgress,
@@ -26,6 +27,7 @@ import {
   beginWordPlayback,
   createWordSession,
   deleteCharacter,
+  rebaseWordSession,
   retuneWordHomeTone,
   submitWord,
   typeCharacter,
@@ -447,5 +449,98 @@ describe('Wort-Einheit: Heimton nachstellen', () => {
   it('gibt bei gleichem Ton den Zustand identisch zurueck', () => {
     const state = unit({ ...emptyProgress(), activeCharacters: [...'KMRSUA'] });
     expect(retuneWordHomeTone(state, state.sound.sessionToneHz)).toBe(state);
+  });
+});
+
+describe('rebaseWordSession: ein Fortschritt, eine Wahrheit (K1, W8)', () => {
+  it('gibt denselben Zustand zurueck, wenn sich nichts aendert', () => {
+    const state = unit();
+    expect(rebaseWordSession(state, { progress: state.progress, today: state.today })).toBe(state);
+  });
+
+  it('tauscht nur Fortschritt und Tag -- Phase, Aufgabe, Eingabe und Zaehler bleiben', () => {
+    const typing = typeCharacter(untilAnswering(playRounds(unit(), 2)), 'K');
+    const newer = { ...typing.progress, sessionsStarted: 99 };
+
+    const rebased = rebaseWordSession(typing, { progress: newer, today: '2026-09-03' });
+
+    expect(rebased).toEqual({ ...typing, progress: newer, today: '2026-09-03' });
+    // Derselbe Fortschritt, nicht eine Kopie: die UI vergleicht per Referenz.
+    expect(rebased.progress).toBe(newer);
+    expect(rebased.pool).toBe(newer.activeCharacters);
+  });
+
+  it('ein gewachsener Zeichensatz ist sofort tippbar und ab der naechsten Aufgabe im Vorrat', () => {
+    const start = [...STARTING_CHARACTERS];
+    const state = untilAnswering(unit({ ...emptyProgress(), activeCharacters: start }));
+    expect(typeCharacter(state, 'P')).toBe(state);
+
+    const grown = { ...state.progress, activeCharacters: [...start, 'P'] };
+    const rebased = rebaseWordSession(state, { progress: grown, today: TODAY });
+
+    expect(rebased.prompt).toBe(state.prompt);
+    expect(rebased.pool).toEqual([...start, 'P']);
+    expect(typeCharacter(rebased, 'P').typed).toBe('P');
+  });
+
+  it('die laufende Aufgabe bleibt beantwortbar, auch wenn der neue Satz kleiner ist', () => {
+    // Etwa nach "Reset progress": der neue Stand kennt nur noch den Start-Satz,
+    // die laufende Aufgabe stammt aber aus dem vollen.
+    const state = untilAnswering(unit());
+    const shrunk = emptyProgress();
+    const rebased = rebaseWordSession(state, { progress: shrunk, today: TODAY });
+
+    for (const char of state.prompt) expect(rebased.pool).toContain(char);
+    const answered = submitWord(type(rebased, state.prompt));
+    expect(answered.lastAttempt?.correct).toBe(true);
+
+    // Mit der naechsten Aufgabe gilt genau der neue Satz -- im Vorrat und in der Aufgabe.
+    const next = advanceWord(answered, () => 0.5);
+    expect(next.pool).toEqual([...STARTING_CHARACTERS]);
+    for (const char of next.prompt) expect(STARTING_CHARACTERS).toContain(char);
+  });
+
+  it('verbucht nach Mitternacht fuer den neuen Tag (W8)', () => {
+    const overnight = rebaseWordSession(unit(), { progress: unit().progress, today: '2026-09-03' });
+    const done = playCorrect(overnight);
+    expect(done.progress.day.date).toBe('2026-09-03');
+    expect(wordsHeardToday(done)).toBe(1);
+  });
+
+  it('K1: im Training Verbuchtes ueberlebt die naechste Wort-Aufgabe', () => {
+    const startProgress = { ...emptyProgress(), activeCharacters: [...STARTING_CHARACTERS] };
+
+    // Words oeffnen, ein Wort loesen. Der Stand der Wort-Einheit ist jetzt der gemeinsame.
+    let words = advanceWord(playCorrect(unit(startProgress)), () => 0.5);
+    const afterFirstWord = words.progress;
+
+    // Ins Training wechseln: drei Runden auf dem gemeinsamen Stand.
+    let training = createSession({ totalRounds: 3, progress: afterFirstWord, random: () => 0.5, today: TODAY });
+    const asked: string[] = [];
+    while (training.phase !== 'finished') {
+      asked.push(training.prompt);
+      const answering = promptFinished(beginPlayback(training, 10));
+      training = advance(submitAnswer(answering, answering.prompt, 10.8), () => 0.5);
+    }
+    const attemptsBefore = (progress: Progress) =>
+      asked.reduce((sum, char) => sum + recordFor(progress, char).attempts, 0);
+    const trained = attemptsBefore(training.progress);
+    expect(trained).toBeGreaterThan(attemptsBefore(afterFirstWord));
+
+    // Zurueck zu Words. Ohne Abgleich traegt die Einheit noch die alte Kopie --
+    // und ihr naechstes Wort schriebe sie ueber die drei Runden.
+    words = rebaseWordSession(words, { progress: training.progress, today: TODAY });
+    const prompt = words.prompt;
+    words = playCorrect(words);
+
+    const wordPositions = [...prompt].filter((char) => asked.includes(char)).length;
+    expect(attemptsBefore(words.progress)).toBe(trained + wordPositions);
+    expect(words.progress.sessionsStarted).toBe(training.progress.sessionsStarted);
+    expect(words.progress.streak).toEqual(training.progress.streak);
+    for (const char of asked) {
+      expect(recordFor(words.progress, char).recentReactions).toEqual(
+        recordFor(training.progress, char).recentReactions,
+      );
+    }
   });
 });

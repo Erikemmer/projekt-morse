@@ -206,3 +206,21 @@ describe('Heimton nachstellen', () => {
     expect(retuned.sound.effectiveWpm).toBe(session.sound.effectiveWpm);
   });
 });
+
+describe('Geräte-Einstellungen: unbrauchbare Zahlen', () => {
+  const settings = withVolume(withToneHz(defaultDeviceSettings(), 700), 0.5);
+
+  it('eine nicht endliche Tonhöhe ändert nichts', () => {
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(withToneHz(settings, value)).toBe(settings);
+    }
+    expect(settings.toneHz).toBe(700);
+  });
+
+  it('eine nicht endliche Lautstärke ändert nichts', () => {
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(withVolume(settings, value)).toBe(settings);
+    }
+    expect(settings.volume).toBe(0.5);
+  });
+});

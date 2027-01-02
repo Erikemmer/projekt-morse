@@ -49,7 +49,9 @@ function hasExtraTicket(progress: Progress, char: string, slow: ReadonlySet<stri
 function shuffle(items: readonly string[], random: () => number): string[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
+    // Geklemmt: liefert die Quelle entgegen der Abmachung genau 1, laege j
+    // sonst hinter dem Feld und der Tausch schriebe `undefined` hinein.
+    const j = Math.min(i, Math.floor(random() * (i + 1)));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
@@ -71,6 +73,25 @@ function avoidLeadingRepeat(arr: string[], forbidden: string | null): void {
 }
 
 /**
+ * Repariert die Naht zwischen den Haelften, wenn die zweite sich nicht selbst
+ * helfen kann: sie hat genau ein Los, und es ist das letzte der ersten.
+ * `avoidLeadingRepeat` findet dann nichts zum Tauschen. Stattdessen rueckt das
+ * Zeichen in der ersten Haelfte einen Platz nach vorn -- dort stehen lauter
+ * verschiedene Zeichen, eine neue Nachbarschaft entsteht also nicht.
+ *
+ * Einzige Ausnahme ist der Platz ganz vorn, wenn dort `avoid` verboten ist:
+ * das trifft nur einen Pool aus zwei Zeichen (X, K + K nach einem K). Dessen
+ * Zyklus kann nur K, X, K lauten und stoesst damit an sich selbst -- eine
+ * Wiederholung ist dort unvermeidbar, und die Naht bleibt, wie sie ist.
+ */
+function avoidSeamRepeat(firstHalf: string[], secondHalf: readonly string[], avoid: string | null): void {
+  const last = firstHalf.length - 1;
+  if (secondHalf.length !== 1 || last < 1 || firstHalf[last] !== secondHalf[0]) return;
+  if (last === 1 && firstHalf[last] === avoid) return;
+  [firstHalf[last - 1], firstHalf[last]] = [firstHalf[last], firstHalf[last - 1]];
+}
+
+/**
  * Baut einen neuen Zyklus.
  *
  * Zwei Haelften: **einmal jedes aktive Zeichen**, gemischt, dann **die
@@ -79,7 +100,8 @@ function avoidLeadingRepeat(arr: string[], forbidden: string | null): void {
  * -- sie enthaelt ja nur verschiedene Zeichen --, es gibt also nur zwei
  * moegliche Nahtstellen fuer eine Wiederholung: vor dem Zyklus (`avoid`, das
  * zuletzt gefragte Zeichen) und zwischen den beiden Haelften. Beide werden
- * gezielt geprueft und noetigenfalls repariert (`avoidLeadingRepeat`).
+ * gezielt geprueft und noetigenfalls repariert (`avoidLeadingRepeat`; hat die
+ * zweite Haelfte nur ein Los, `avoidSeamRepeat`).
  */
 function buildBag(
   pool: readonly string[],
@@ -95,6 +117,7 @@ function buildBag(
 
   const secondHalf = shuffle(doubled, random);
   avoidLeadingRepeat(secondHalf, firstHalf[firstHalf.length - 1]);
+  avoidSeamRepeat(firstHalf, secondHalf, avoid);
 
   return [...firstHalf, ...secondHalf];
 }

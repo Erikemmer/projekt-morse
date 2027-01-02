@@ -17,6 +17,7 @@ import {
   submitAnswer,
   reviewCharacters,
   summarize,
+  withToday,
   type SessionState,
 } from './session';
 import {
@@ -771,5 +772,65 @@ describe('Verwechslungsbild (confusionPair, aus PR #5)', () => {
       pair: ['K', 'R'],
       count: 2,
     });
+  });
+});
+
+describe('Eingangspruefung: nicht endliche Werte (W14)', () => {
+  const base = { progress: emptyProgress(), random: () => 0.5, today: '2026-11-29' };
+
+  it('lehnt eine Rundenzahl ab, die keine ist -- sonst endete die Sitzung nie', () => {
+    for (const totalRounds of [Number.NaN, Number.POSITIVE_INFINITY, 0, -3]) {
+      expect(() => createSession({ ...base, totalRounds })).toThrow(RangeError);
+    }
+    expect(createSession({ ...base, totalRounds: 1 }).totalRounds).toBe(1);
+  });
+
+  it('verbucht eine Antwort mit unbrauchbarem Zeitstempel ohne Reaktionszeit', () => {
+    for (const at of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const listening = promptFinished(beginPlayback(createSession({ ...base, totalRounds: 3 }), 10));
+      const answered = submitAnswer(listening, listening.prompt, at);
+
+      expect(answered.lastAttempt?.correct).toBe(true);
+      expect(answered.lastAttempt?.reactionSeconds).toBeNull();
+      expect(recordFor(answered.progress, listening.prompt).attempts).toBe(1);
+      expect(recordFor(answered.progress, listening.prompt).recentReactions).toEqual([]);
+    }
+  });
+
+  it('auch ein unbrauchbares Tonende ergibt keine Reaktionszeit', () => {
+    const listening = promptFinished(
+      beginPlayback(createSession({ ...base, totalRounds: 3 }), Number.NaN),
+    );
+    const answered = submitAnswer(listening, listening.prompt, 12);
+    expect(answered.lastAttempt?.reactionSeconds).toBeNull();
+    expect(recordFor(answered.progress, listening.prompt).recentReactions).toEqual([]);
+  });
+});
+
+describe('withToday: der Kalendertag einer laufenden Sitzung (W8)', () => {
+  const start = () =>
+    createSession({ totalRounds: 1, progress: emptyProgress(), random: () => 0.5, today: '2026-11-29' });
+
+  it('gibt denselben Zustand zurueck, wenn der Tag stimmt', () => {
+    const state = start();
+    expect(withToday(state, '2026-11-29')).toBe(state);
+  });
+
+  it('stellt nur den Tag um -- alles andere bleibt', () => {
+    const state = promptFinished(beginPlayback(start(), 10));
+    const moved = withToday(state, '2026-11-30');
+    expect(moved).toEqual({ ...state, today: '2026-11-30' });
+    expect(moved.progress).toBe(state.progress);
+  });
+
+  it('verbucht nach Mitternacht fuer den neuen Tag, Streak inklusive', () => {
+    // Die App blieb ueber Nacht offen: angelegt am 29., geuebt am 30.
+    const overnight = withToday(promptFinished(beginPlayback(start(), 10)), '2026-11-30');
+    const finished = advance(submitAnswer(overnight, overnight.prompt, 11), () => 0.5);
+
+    expect(finished.phase).toBe('finished');
+    expect(finished.progress.day.date).toBe('2026-11-30');
+    expect(finished.progress.day.attempts).toBe(1);
+    expect(finished.progress.streak.lastPracticedDay).toBe('2026-11-30');
   });
 });

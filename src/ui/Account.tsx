@@ -38,7 +38,7 @@ import {
 } from './accountApi';
 
 /** Was der Screen gerade tut. `idle` ist der Normalfall. */
-type Busy = 'idle' | 'passkey' | 'deleting';
+type Busy = 'idle' | 'passkey' | 'signing-out' | 'deleting';
 
 export function Account({
   headingRef,
@@ -117,7 +117,9 @@ export function Account({
           onConfirmDelete={() => setConfirming(true)}
           onCancelDelete={() => setConfirming(false)}
           onSignOut={async () => {
-            setBusy('passkey');
+            // Eigener Zustand ohne Zeile: unter 'passkey' stuende hier
+            // "Waiting for your passkey…", und darauf wartet niemand.
+            setBusy('signing-out');
             await signOut();
             setBusy('idle');
             setConfirming(false);

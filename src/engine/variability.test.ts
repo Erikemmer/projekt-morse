@@ -187,3 +187,19 @@ describe('Die einmalige Zeile', () => {
     expect(parseProgress({ version: 1, characters: {} }).variabilityNoticeSeen).toBe(false);
   });
 });
+
+describe('Stufe 2: die Tempo-Streuung bleibt unter dem Zeichentempo', () => {
+  it('zieht bei 20 WpM Niveau nie ueber 20 WpM -- Pausen kuerzer als null gibt es nicht', () => {
+    const atCeiling = { ...progressWithActive(STAGE_2_MIN_ACTIVE_CHARACTERS), effectiveWpm: 20 };
+    // Zweiter Zufallswert steuert das Tempo; fast 1 waere +10 % = 22 WpM.
+    expect(drawSessionSound(atCeiling, sequence([0.5, ALMOST_ONE])).effectiveWpm).toBe(20);
+    expect(drawSessionSound(atCeiling, sequence([0.5, 0.75])).effectiveWpm).toBe(20);
+    // Nach unten streut es weiter: -10 % von 20 sind 18.
+    expect(drawSessionSound(atCeiling, sequence([0.5, 0])).effectiveWpm).toBeCloseTo(18, 9);
+  });
+
+  it('laesst die Streuung unter dem Deckel unberuehrt', () => {
+    const below = { ...progressWithActive(STAGE_2_MIN_ACTIVE_CHARACTERS), effectiveWpm: 10 };
+    expect(drawSessionSound(below, sequence([0.5, ALMOST_ONE])).effectiveWpm).toBeCloseTo(11, 9);
+  });
+});

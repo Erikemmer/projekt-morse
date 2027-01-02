@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { CHARACTER_ORDER } from './settings';
+import { CHARACTER_ORDER, STARTING_CHARACTERS } from './settings';
 import { emptyProgress, type CharacterRecord, type Progress } from './stats';
 import {
   SEND_ATTEMPTS_KEPT,
@@ -20,6 +20,7 @@ import {
   beginSendPlayback,
   createSendSession,
   deleteTap,
+  rebaseSendSession,
   retuneSendHomeTone,
   sendPlaybackFinished,
   sentToday,
@@ -356,5 +357,57 @@ describe('Deckel: SEND_ATTEMPTS_KEPT', () => {
       state = { ...state, prompt: 'R' };
     }
     expect(state.attempts.length).toBeLessThanOrEqual(SEND_ATTEMPTS_KEPT);
+  });
+});
+
+describe('rebaseSendSession: ein Fortschritt, eine Wahrheit (K1, W8)', () => {
+  it('gibt denselben Zustand zurueck, wenn sich nichts aendert', () => {
+    const state = unit();
+    expect(rebaseSendSession(state, { progress: state.progress, today: state.today })).toBe(state);
+  });
+
+  it('tauscht nur Fortschritt und Tag -- Phase, Aufgabe, Eingabe und Schaetzung bleiben', () => {
+    const tapping = appendTap(appendTap(unitFor('R'), '.'), '-');
+    const withHistory = { ...tapping, ditHistory: [0.06, 0.07] };
+    const newer = { ...tapping.progress, sessionsStarted: 99 };
+
+    const rebased = rebaseSendSession(withHistory, { progress: newer, today: '2026-09-04' });
+
+    expect(rebased).toEqual({ ...withHistory, progress: newer, today: '2026-09-04' });
+    expect(rebased.progress).toBe(newer);
+  });
+
+  it('die laufende Aufgabe bleibt, die naechste kommt aus dem neuen Zeichensatz', () => {
+    // Die Einheit lief mit allen Zeichen; der neue Stand kennt nur den Start-Satz.
+    const state = appendTap(unitFor('7'), '-');
+    const rebased = rebaseSendSession(state, { progress: emptyProgress(), today: TODAY });
+
+    expect(rebased.prompt).toBe('7');
+    expect(rebased.pool).toEqual([...STARTING_CHARACTERS]);
+    for (const random of [0, 0.3, 0.6, 0.99]) {
+      const next = advanceSend(submitSend(rebased), () => random);
+      expect(STARTING_CHARACTERS).toContain(next.prompt);
+    }
+  });
+
+  it('verbucht nach Mitternacht fuer den neuen Tag (W8)', () => {
+    const overnight = rebaseSendSession(unitFor('E'), { progress: unit().progress, today: '2026-09-04' });
+    const done = submitSend(appendTap(overnight, '.'));
+    expect(done.progress.day.date).toBe('2026-09-04');
+    expect(sentToday(done)).toBe(1);
+  });
+
+  it('K1: ein fremder Stand wird vom naechsten Sende-Versuch nicht ueberschrieben', () => {
+    const state = unitFor('E');
+    // Inzwischen anderswo geuebt: K hat 25 statt 10 Versuche.
+    const elsewhere: Progress = {
+      ...state.progress,
+      characters: { ...state.progress.characters, K: characterRecord(25, 24) },
+    };
+
+    const done = submitSend(appendTap(rebaseSendSession(state, { progress: elsewhere, today: TODAY }), '.'));
+
+    expect(done.progress.characters.K.attempts).toBe(25);
+    expect(done.progress.sendCharacters.E.attempts).toBe(1);
   });
 });

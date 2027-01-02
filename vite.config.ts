@@ -29,11 +29,18 @@ function injectServiceWorkerPrecache(): Plugin {
 
       const swPath = join(dist, 'sw.js');
       const source = readFileSync(swPath, 'utf8');
-      const injected = source
-        .replace('self.__BUILD_VERSION', JSON.stringify(version))
-        .replace('self.__BUILD_ASSETS', JSON.stringify(assets));
-      if (injected === source) {
-        throw new Error('sw.js: Marker fuer den Vorab-Cache nicht gefunden');
+      // Jeden Marker einzeln pruefen: fehlt nur einer, liefe der Worker
+      // sonst mit halber Eintragung aus (Version ohne Vorab-Liste oder
+      // umgekehrt), und der Build bliebe gruen.
+      let injected = source;
+      for (const [marker, value] of [
+        ['self.__BUILD_VERSION', version],
+        ['self.__BUILD_ASSETS', assets],
+      ] as const) {
+        if (!injected.includes(marker)) {
+          throw new Error(`sw.js: Marker ${marker} fuer den Vorab-Cache nicht gefunden`);
+        }
+        injected = injected.replace(marker, JSON.stringify(value));
       }
       writeFileSync(swPath, injected);
 
@@ -61,7 +68,7 @@ export default defineConfig({
     environment: 'node',
     // Die Engine, und dazu der Learn-Generator: der ist kein Teil der App
     // (er laeuft im Build), liegt deshalb in tools/ -- geprueft wird er
-    // trotzdem, und mit demselben Laeufer.
-    include: ['src/**/*.test.ts', 'tools/**/*.test.mjs'],
+    // trotzdem, und mit demselben Laeufer. Ebenso die Functions (Konto, Sync).
+    include: ['src/**/*.test.ts', 'tools/**/*.test.mjs', 'test/**/*.test.ts'],
   },
 });

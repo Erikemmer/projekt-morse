@@ -32,8 +32,15 @@
  * garantiert scheitern -- der Entwicklungs-Server ist unter `localhost` zu
  * erreichen. Genau so beim ersten Browser-Durchlauf aufgefallen.
  */
-const EXACT_HOSTS: readonly string[] = ['localhost', 'morse-lab.com', 'www.morse-lab.com'];
-const HOST_SUFFIXES: readonly string[] = ['.pages.dev'];
+const EXACT_HOSTS: readonly string[] = [
+  'localhost',
+  'morse-lab.com',
+  'www.morse-lab.com',
+  'projekt-morse.pages.dev',
+];
+// Mit fuehrendem Punkt und vollem Projektnamen: `.pages.dev` allein liesse
+// jedes fremde Pages-Projekt durch.
+const HOST_SUFFIXES: readonly string[] = ['.projekt-morse.pages.dev'];
 
 export interface RelyingParty {
   /** Der Domainname, an den der Passkey gebunden wird. Ohne Port. */

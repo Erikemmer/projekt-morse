@@ -40,7 +40,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (rp === null) return fail(400, 'unexpected host');
 
   const body = await readJson(request, MAX_BODY_BYTES);
-  if (body === undefined) return fail(400, 'malformed body');
+  // Auch `null` ist gueltiges JSON -- und hat kein `id`, nach dem sich fragen liesse.
+  if (typeof body !== 'object' || body === null) return fail(400, 'malformed body');
 
   const now = Date.now();
   const flow = await readFlow(request, env, 'login', now);

@@ -662,3 +662,18 @@ was eine Gestaltungs- oder Produktentscheidung braucht:
   Kein sichtbarer Hinweis, dass die Alphabet-Tabellen seitlich scrollen.
 - **(h) Kommentar an `.theme-option`** nennt 32 px, der Code hat 28.
 
+## 25. Qualitätsrunde (29.11.2026)
+
+Die Befunde dieser Runde stehen gesammelt in [`docs/qualitaetsrunde.md`](./docs/qualitaetsrunde.md),
+mit Status. Drei Beobachtungen aus der Umsetzung, die dort unter „Offen" geführt sind:
+
+- **`mergeStreak` kann einen Freeze-Tag nennen, an dem geübt wurde.** Rechner: Woche bis zum 7.
+  mit Freeze. Telefon: am 8. und 9. geübt. Beim Fortschreiben des Rechner-Stands wird dessen
+  Freeze für den 8. verbraucht, obwohl der 8. auf dem Telefon geübt war. Der Freeze ging in
+  diesem Fall schon vorher verloren; neu ist, dass `freezeUsedDay` jetzt den 8. nennt. Sauber
+  wäre, die Übungstage beider Geräte zu vereinigen — ein Umbau der Merge-Regel.
+- `appendDitHistory` nimmt dits der Dauer 0 in die Sitzungs-Schätzung auf (`src/engine/sendSession.ts`).
+  `decodeSend` fängt die Folge ab; die Historie selbst ist unverändert.
+- `session.ts` addiert bei einer Tempo-Stufe auf den gezogenen Sitzungswert und kann knapp über
+  20 WpM kommen. Folgenlos, weil `computeTiming` deckelt.
+

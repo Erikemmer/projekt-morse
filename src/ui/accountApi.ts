@@ -43,6 +43,9 @@ const ACCOUNT_KEY = 'projekt-morse:account';
 
 const SIGNED_OUT: AccountRecord = { linked: false, lastSyncedAt: 0 };
 
+/** Angemeldet, aber der Kontostand wurde auf diesem Geraet noch nie gesehen. */
+const NEVER_SYNCED: AccountRecord = { linked: true, lastSyncedAt: 0 };
+
 export function loadAccount(): AccountRecord {
   try {
     const raw = window.localStorage.getItem(ACCOUNT_KEY);
@@ -105,7 +108,13 @@ function messageFor(failure: Failure): string {
 export async function probeSession(): Promise<boolean | undefined> {
   const pulled = await pull();
   if (pulled === 'unreachable') return undefined;
-  return pulled !== 'unauthorised';
+  if (pulled === 'unauthorised') {
+    // Der lokale Merker ist dann falsch -- und bliebe es bis zum naechsten
+    // Push. Wer in der Zwischenzeit auf den Screen sieht, laese "Synced".
+    saveAccount(SIGNED_OUT);
+    return false;
+  }
+  return true;
 }
 
 // --- Registrieren und Anmelden ------------------------------------------
@@ -193,12 +202,13 @@ export async function signOut(): Promise<void> {
  * waere die schaedlichste falsche Behauptung, die dieser Screen machen kann
  * (CLAUDE.md 2.6).
  *
- * Eine Sitzung, die schon weg war (401), gilt dagegen als erledigt: der
- * gewuenschte Endzustand ist erreicht.
+ * Das gilt auch fuer eine abgelaufene Sitzung (401): der Server loescht nur
+ * mit Sitzung, bei 401 liegen Schluessel und Lernstand also weiter dort.
+ * Frueher galt das als "erledigt" -- abgemeldet ist aber nicht geloescht.
  */
 export async function deleteAccount(): Promise<boolean> {
   const result = await request('/api/account', { method: 'DELETE' });
-  if (result === 'unreachable' || result === 'unavailable' || result === 'rejected') return false;
+  if (failed(result)) return false;
   saveAccount(SIGNED_OUT);
   return true;
 }
@@ -211,16 +221,30 @@ export async function deleteAccount(): Promise<boolean> {
  *
  * Gibt den zusammengelegten Stand zurueck, damit die laufende Sitzung ihn
  * uebernehmen kann. Kommt der Server nicht, bleibt der lokale Stand unberuehrt
- * -- angemeldet ist man dann trotzdem, nur noch nicht abgeglichen.
+ * -- angemeldet ist man dann trotzdem, nur noch nicht abgeglichen
+ * (`lastSyncedAt: 0`), und `pushProgress` holt den Abgleich nach.
  */
 async function syncAfterSignIn(): Promise<Progress> {
+  const merged = await reconcile();
+  if (merged === 'unreachable' || merged === 'unauthorised') {
+    saveAccount(NEVER_SYNCED);
+    return loadProgress();
+  }
+  return merged;
+}
+
+/**
+ * Ziehen, zusammenlegen, lokal schreiben, zurueckschieben.
+ *
+ * Ohne den Kontostand passiert **nichts**: kein Schreiben, kein Push. Der
+ * Server ersetzt beim Push den ganzen Stand -- wer ihn nicht vorher gesehen
+ * hat, wuerde ihn ueberschreiben (CLAUDE.md 4: Persistenz verliert nichts).
+ */
+async function reconcile(): Promise<Progress | 'unreachable' | 'unauthorised'> {
   const local: Snapshot = { progress: loadProgress(), updatedAt: loadProgressStamp() };
 
   const pulled = await pull();
-  if (pulled === 'unreachable' || pulled === 'unauthorised') {
-    saveAccount({ linked: true, lastSyncedAt: 0 });
-    return local.progress;
-  }
+  if (pulled === 'unreachable' || pulled === 'unauthorised') return pulled;
 
   const remote: Snapshot =
     pulled.blob === null
@@ -234,7 +258,7 @@ async function syncAfterSignIn(): Promise<Progress> {
   // einzige Ort, an dem er *nicht* steht, und das naechste Geraet wuerde
   // wieder gegen den alten mergen.
   const pushed = await push(merged);
-  saveAccount({ linked: true, lastSyncedAt: pushed ? Date.now() : 0 });
+  saveAccount(failed(pushed) ? NEVER_SYNCED : { linked: true, lastSyncedAt: Date.now() });
   return merged;
 }
 
@@ -247,33 +271,39 @@ async function syncAfterSignIn(): Promise<Progress> {
  *
  * Nur die 401 hat eine Folge: dann ist die Sitzung abgelaufen, und die App
  * darf nicht weiter behaupten, sie sei verbunden.
+ *
+ * Hat dieses Geraet den Kontostand noch nie gesehen (der Abruf nach dem
+ * Anmelden kam nicht durch), wird der Abgleich hier **nachgeholt** statt
+ * blind geschoben. Dann -- und nur dann -- kommt ein Stand zurueck: der
+ * zusammengelegte, den die laufende Sitzung uebernehmen muss. Vorausgesetzt
+ * ist, dass der Aufrufer `progress` schon geschrieben hat; der Abgleich liest
+ * den lokalen Stand aus dem Speicher.
  */
-export async function pushProgress(progress: Progress): Promise<void> {
+export async function pushProgress(progress: Progress): Promise<Progress | undefined> {
   const account = loadAccount();
-  if (!account.linked) return;
+  if (!account.linked) return undefined;
 
-  const result = await request('/api/progress', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ blob: progress, updatedAt: loadProgressStamp() || Date.now() }),
-  });
+  if (account.lastSyncedAt === 0) {
+    const merged = await reconcile();
+    if (merged === 'unauthorised') saveAccount(SIGNED_OUT);
+    return typeof merged === 'string' ? undefined : merged;
+  }
 
+  const result = await push(progress);
   if (result === 'unauthorised') {
     saveAccount(SIGNED_OUT);
-    return;
+    return undefined;
   }
-  if (failed(result)) return;
-
-  saveAccount({ linked: true, lastSyncedAt: Date.now() });
+  if (!failed(result)) saveAccount({ linked: true, lastSyncedAt: Date.now() });
+  return undefined;
 }
 
-async function push(progress: Progress): Promise<boolean> {
-  const result = await request('/api/progress', {
+function push(progress: Progress): Promise<RequestResult> {
+  return request('/api/progress', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ blob: progress, updatedAt: loadProgressStamp() || Date.now() }),
   });
-  return !failed(result);
 }
 
 interface PulledProgress {

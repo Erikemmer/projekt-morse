@@ -116,6 +116,20 @@ export const PAGE_ORDER = [
 
 const REQUIRED_KEYS = ['slug', 'lang', 'pair', 'metaTitle', 'metaDescription', 'datePublished'];
 
+/** Was ein Slug sein darf: er wird Pfadteil und Dateiname. */
+const SLUG_PATTERN = /^[a-z0-9-]+$/;
+
+/**
+ * Gibt es dieses `JJJJ-MM-TT` im Kalender? Die Form allein lässt `2026-13-99`
+ * durch. `Date` rollt ein unmögliches Datum weiter (30. Februar → 2. März),
+ * statt es abzulehnen -- stimmt die Rückrechnung nicht, gab es den Tag nicht.
+ */
+function isCalendarDate(value) {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 /**
  * Pfad einer Seite. Der Hub liegt auf der Wurzel seines Sprachbaums.
  *
@@ -173,8 +187,20 @@ export function parseFrontmatter(source, name = 'unbenannt') {
   if (meta.section !== 'legal' && !meta.keywords) {
     throw new Error(`${name}: Frontmatter ohne keywords`);
   }
+  // Slug und Pendant werden zu Pfaden und stehen unmaskiert in href, canonical
+  // und Sitemap -- deshalb nur, was dort ohne Maskierung stehen darf.
+  for (const key of ['slug', 'pair']) {
+    if (!SLUG_PATTERN.test(meta[key])) {
+      throw new Error(
+        `${name}: ${key} "${meta[key]}" ist kein gültiger Slug (erlaubt sind nur a–z, 0–9 und Bindestrich)`,
+      );
+    }
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(meta.datePublished)) {
     throw new Error(`${name}: datePublished ist kein ISO-Datum: ${meta.datePublished}`);
+  }
+  if (!isCalendarDate(meta.datePublished)) {
+    throw new Error(`${name}: datePublished ist kein Kalenderdatum: ${meta.datePublished}`);
   }
 
   return { meta, body: match[2] };
@@ -187,6 +213,21 @@ export function escapeHtml(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/**
+ * Markdown-Text maskieren, so wie `marked` es mit dem Text daneben tut: die
+ * fünf Zeichen, aber ein `&`, das schon eine Entität einleitet (`&amp;`),
+ * bleibt stehen. Für Stellen, an denen der Generator Text aus einem Token
+ * selbst ins HTML schreibt, statt ihn `marked` zu überlassen.
+ */
+function escapeText(value) {
+  return value
+    .replace(/&(?!(?:#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /** Klartext aus Inline-Token — für die H1 (JSON-LD `headline`) und für den
@@ -259,12 +300,18 @@ export function spellMarks(marks) {
  * Wort durch („(" | „·−·" | „)"), schaltet Chromium die Textform neu und rückt
  * den Rest der Zeile um Subpixel -- gemessen als Pixeldifferenz. Ebenso das
  * Leerzeichen vor einem Zellmuster (`**A** ·−`): es bleibt im Span.
+ *
+ * `shown` ist roher Markdown-Text. Als `html`-Token geht das Ergebnis an
+ * `marked` vorbei, also wird hier maskiert, was am Muster hängt (`a&b·−`,
+ * `(x>··)`) -- die Musterzeichen selbst brauchen das nicht.
  */
 function patternHtml(shown) {
   const [, lead, marks, trail] = /^([^·−\s]*)(\s?[·−]+(?: [·−]+)*)([^·−\s]*)$/.exec(shown);
+  const before = escapeText(lead);
+  const after = escapeText(trail);
   return (
-    `<span class="morse-pattern" aria-hidden="true">${shown}</span>` +
-    `<span class="visually-hidden">${lead}${spellMarks(marks)}${trail}</span>`
+    `<span class="morse-pattern" aria-hidden="true">${before}${marks}${after}</span>` +
+    `<span class="visually-hidden">${before}${spellMarks(marks)}${after}</span>`
   );
 }
 

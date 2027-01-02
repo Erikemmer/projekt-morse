@@ -81,10 +81,10 @@ export function isReadyToSpeedUp(progress: Progress): boolean {
   if (progress.answersSinceSpeedUp < SPEED_LOCKOUT_ANSWERS) return false;
 
   // Bedingung (a) der Wachstumsregel, wortgleich: das Fenster muss voll sein.
-  // 27 von 30 sind belastbar, 9 von 10 nicht.
-  const window = progress.recentAnswers;
-  if (window.length < RECENT_ANSWER_WINDOW) return false;
-  return window.filter(Boolean).length / window.length >= GROWTH_WINDOW_ACCURACY;
+  // 26 von 30 sind belastbar, 9 von 10 nicht.
+  const recent = progress.recentAnswers;
+  if (recent.length < RECENT_ANSWER_WINDOW) return false;
+  return recent.filter(Boolean).length / recent.length >= GROWTH_WINDOW_ACCURACY;
 }
 
 export interface SpeedUpResult {
