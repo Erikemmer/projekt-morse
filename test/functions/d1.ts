@@ -38,13 +38,13 @@ class FakeStatement {
     return row === undefined ? null : ({ ...row } as T);
   }
 
-  async run(): Promise<{ success: true }> {
-    this.execute();
-    return { success: true };
+  /** Wie D1: `meta.changes` ist die Zahl der wirklich geaenderten Zeilen. */
+  async run(): Promise<{ success: true; meta: { changes: number } }> {
+    return { success: true, meta: { changes: this.execute() } };
   }
 
-  execute(): void {
-    this.db.prepare(this.sql).run(...this.args);
+  execute(): number {
+    return Number(this.db.prepare(this.sql).run(...this.args).changes);
   }
 }
 

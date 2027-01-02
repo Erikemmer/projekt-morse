@@ -74,9 +74,12 @@ export function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(new TextEncoder().encode(text));
 }
 
-/** Der Schluessel in der Datenbank: SHA-256 des Cookie-Werts (siehe Kopf, 3.). */
-async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+/**
+ * SHA-256 eines Textes. Fuer Sitzungen der Schluessel in der Datenbank (Hash
+ * des Cookie-Werts, siehe Kopf, 3.), fuer den Lernstand seine Revision.
+ */
+export async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return base64url(new Uint8Array(digest));
 }
 
@@ -128,7 +131,7 @@ export async function startFlow(
   now: number,
 ): Promise<Headers> {
   const token = randomToken();
-  const id = await hashToken(token);
+  const id = await sha256(token);
 
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now),
@@ -182,7 +185,7 @@ async function readRow(request: Request, env: Env): Promise<SessionRow | null> {
   const token = cookieValue(request);
   if (token === null || token === '') return null;
 
-  const id = await hashToken(token);
+  const id = await sha256(token);
   return await env.DB.prepare(
     `SELECT id, user_id, challenge, challenge_kind, new_user_id, expires_at
      FROM sessions WHERE id = ?`,
@@ -218,7 +221,7 @@ export async function promotionFor(
   now: number,
 ): Promise<Promotion> {
   const token = randomToken();
-  const id = await hashToken(token);
+  const id = await sha256(token);
 
   return {
     statements: [
@@ -256,7 +259,7 @@ export async function promoteToUser(
 export async function endSession(request: Request, env: Env): Promise<Headers> {
   const token = cookieValue(request);
   if (token !== null && token !== '') {
-    await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await hashToken(token)).run();
+    await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha256(token)).run();
   }
   return cookieHeader('', 0);
 }

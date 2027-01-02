@@ -48,8 +48,8 @@ function installBrowser(): void {
   });
 }
 
-function link(lastSyncedAt: number): void {
-  window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ linked: true, lastSyncedAt }));
+function link(lastSyncedAt: number, revision?: string): void {
+  window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ linked: true, lastSyncedAt, revision }));
 }
 
 /** Ein Stand, an dem man erkennt, von welchem Geraet er kommt. */
@@ -82,23 +82,55 @@ describe('pushProgress', () => {
   });
 
   it('schiebt den Stand hoch, wenn das Geraet schon abgeglichen ist', async () => {
-    link(1_000);
-    reply('PUT', '/api/progress', { status: 200, body: { updatedAt: 5 } });
+    link(1_000, 'r1');
+    reply('PUT', '/api/progress', { status: 200, body: { updatedAt: 5, revision: 'r2' } });
 
     const result = await pushProgress(practised('K', 3));
 
     expect(result).toBeUndefined();
-    expect(puts()).toHaveLength(1);
+    // Ein Aufruf, kein Abruf davor -- und er nennt den gesehenen Stand.
+    expect(calls).toHaveLength(1);
+    expect(puts()[0].body).toMatchObject({ base: 'r1' });
+    expect(loadAccount().revision).toBe('r2');
     expect(loadAccount().lastSyncedAt).toBeGreaterThan(1_000);
   });
 
   it('meldet bei abgelaufener Sitzung ab', async () => {
-    link(1_000);
+    link(1_000, 'r1');
     reply('PUT', '/api/progress', { status: 401, body: { error: 'no session' } });
 
     await pushProgress(emptyProgress());
 
     expect(loadAccount().linked).toBe(false);
+  });
+
+  it('legt erst zusammen, wenn der Merker noch keine Revision kennt', async () => {
+    link(1_000);
+    reply('GET', '/api/progress', {
+      status: 200,
+      body: { blob: practised('M', 40), updatedAt: 1_000, revision: 'r1' },
+    });
+    reply('PUT', '/api/progress', { status: 200, body: { updatedAt: 5, revision: 'r2' } });
+
+    const merged = await pushProgress(emptyProgress());
+
+    expect(merged?.characters.M?.attempts).toBe(40);
+    expect(puts()[0].body).toMatchObject({ base: 'r1' });
+  });
+
+  it('gibt nach drei Zusammenstoessen auf und holt den Abgleich spaeter nach', async () => {
+    link(1_000, 'r1');
+    reply('GET', '/api/progress', {
+      status: 200,
+      body: { blob: practised('M', 4), updatedAt: 1_000, revision: 'r9' },
+    });
+    reply('PUT', '/api/progress', { status: 409, body: { error: 'stale base' } });
+
+    const merged = await pushProgress(practised('K', 2));
+
+    expect(puts()).toHaveLength(4);
+    expect(merged?.characters.M?.attempts).toBe(4);
+    expect(loadAccount()).toEqual({ linked: true, lastSyncedAt: 0 });
   });
 
   /*

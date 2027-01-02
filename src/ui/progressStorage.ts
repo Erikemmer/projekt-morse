@@ -11,7 +11,7 @@
  */
 
 import { emptyProgress, parseProgress, type Progress } from '../engine/stats';
-import { learningRevision } from '../engine/sync';
+import { learningRevision, type Snapshot } from '../engine/sync';
 
 const STORAGE_KEY = 'projekt-morse:progress';
 
@@ -78,6 +78,16 @@ export function saveProgressNow(progress: Progress): void {
 }
 
 /**
+ * Schreibt einen zusammengelegten Stand mit der Zeit, die zu ihm gehoert.
+ *
+ * Ein Abgleich aendert die Lern-Kennung, ohne dass hier jemand geuebt hat;
+ * `saveProgressNow` wuerde ihn als "gerade gelernt" stempeln.
+ */
+export function saveMergedProgress({ progress, updatedAt }: Snapshot): void {
+  write(progress, updatedAt);
+}
+
+/**
  * Wann zuletzt gelernt wurde, in Millisekunden -- oder 0.
  *
  * Nur der Sync liest das (siehe STAMP_KEY). Die App selbst rechnet nie damit;
@@ -108,12 +118,13 @@ function readStamp(): Stamp {
  * Reihenfolgen: der Merge verliert im schlimmsten Fall einen Verlauf, statt
  * einen leeren Stand als den juengeren auszugeben.
  */
-function write(progress: Progress): void {
+function write(progress: Progress, learnedAt?: number): void {
   try {
     const rev = learningRevision(progress);
     const previous = readStamp();
     // Gleiche Lern-Kennung -> die alte Zeit bleibt stehen (siehe STAMP_KEY).
-    const at = rev === previous.rev && previous.at > 0 ? previous.at : Date.now();
+    const at =
+      learnedAt ?? (rev === previous.rev && previous.at > 0 ? previous.at : Date.now());
 
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
     window.localStorage.setItem(STAMP_KEY, JSON.stringify({ at, rev }));

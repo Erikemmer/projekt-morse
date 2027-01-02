@@ -124,7 +124,7 @@ Es gibt keine E-Mail, keinen Namen, keine IP-Adresse im Schema.
 | `POST /api/auth/login/options` | Anmeldung beginnen |
 | `POST /api/auth/login/verify` | Anmeldung prüfen, Sitzung anlegen |
 | `POST /api/auth/logout` | Sitzung beenden |
-| `GET` / `PUT /api/progress` | Lernstand lesen / ersetzen |
+| `GET` / `PUT /api/progress` | Lernstand lesen / ersetzen — ersetzt wird nur, wenn der Client den gespeicherten Stand gesehen hat |
 | `DELETE /api/account` | Konto und alle Daten löschen |
 
 Die Sitzung ist ein Cookie `ml_session` (`HttpOnly; Secure; SameSite=Lax`), 90 Tage gültig.
@@ -134,11 +134,29 @@ Ohne Konto ruft die App keinen dieser Endpunkte auf und setzt kein Cookie.
 
 Nach dem Anmelden holt das Gerät den Kontostand, legt ihn mit dem lokalen zusammen
 (`mergeProgress` in `src/engine/sync.ts`) und schiebt das Ergebnis zurück. Danach schiebt es
-am Ende jeder Trainings-Sitzung seinen Stand hoch. Der Server ersetzt dabei den ganzen Stand.
+am Ende jeder Trainings-Sitzung seinen Stand hoch.
 
-Bekannte Grenze: abgeglichen wird nur beim Anmelden. Üben zwei angemeldete Geräte
-abwechselnd, gewinnt auf dem Server der letzte Schreiber (Befund W5 in
-[`qualitaetsrunde.md`](./qualitaetsrunde.md)).
+Damit dabei kein Gerät das andere überschreibt, trägt jeder gespeicherte Stand eine
+**Revision** (eine Prüfsumme, die der Server aus der Zeile errechnet; keine eigene Spalte):
+
+| Anfrage | Antwort |
+|---|---|
+| `GET` | `{ blob, updatedAt, revision }`; `revision: null` heißt „noch kein Stand" |
+| `PUT` mit `base` = aktuelle Revision (oder `null` beim leeren Konto) | `200 { updatedAt, revision }` |
+| `PUT` mit veralteter `base` | `409`, nichts wird ersetzt |
+| `PUT` ohne `base` (App-Fassung von vor dieser Regel) | `428`, nichts wird ersetzt |
+
+Das Gerät merkt sich die zuletzt gesehene Revision. Bei `409` holt es den Kontostand, legt
+zusammen und schiebt neu, höchstens dreimal; danach holt der nächste Push es nach.
+
+**Warum nicht vor jedem Push zusammenlegen:** der Merge nimmt beim Tempo das Maximum. Ein in
+den Einstellungen zurückgesetztes Tempo käme sonst mit nur einem Gerät nach jeder Sitzung
+zurück.
+
+Bekannte Grenzen: abgeglichen wird am Ende einer Trainings-Sitzung, nicht beim Öffnen der App
+und nicht nach Words oder Send. Haben zwei Geräte dasselbe Zeichen geübt, gewinnt der Datensatz
+mit mehr Versuchen; addiert wird nicht. Zwei Tabs im selben Browser teilen sich den Speicher
+und können sich dort weiterhin überschreiben.
 
 ## Bauen und Ausliefern
 

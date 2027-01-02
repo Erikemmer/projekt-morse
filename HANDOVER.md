@@ -1,3 +1,24 @@
+# Übergabe — Abgleich zwischen Geräten (27.12.2026)
+
+**Stand:** Branch `feat/abgleich-mit-revision`, baut auf `qualitaetsrunde-2026-11-29` auf (PR #15,
+offen). Nicht gemergt, nicht deployt. Reihenfolge beim Mergen: erst PR #15, dann dieser.
+
+**Umgesetzt (Befund W5, Owner-Auftrag 27.12.2026):** der Server nimmt einen Lernstand nur an, wenn
+das Gerät den gespeicherten gesehen hat. Protokoll, Begründung und Grenzen:
+[`docs/architektur.md`](./docs/architektur.md), „Abgleich zwischen Geräten". Keine Migration.
+
+**Abweichung vom Vorschlag der Qualitätsrunde:** zusammengelegt wird nur bei einem Konflikt, nicht
+vor jedem Push — sonst käme ein zurückgesetztes Tempo nach jeder Sitzung wieder.
+
+**Zu wissen:** Geräte mit einem älteren Merker legen beim ersten Push einmal zusammen. Wer sein
+Tempo kurz zuvor zurückgesetzt hat, kann dabei einmalig wieder auf dem höheren Stand landen.
+
+**CI:** `.github/workflows/ci.yml` lief mit PR #15 zum ersten Mal, grün.
+
+**Nicht geprüft:** zwei echte Geräte mit Passkey, D1 bei Cloudflare.
+
+---
+
 # Übergabe — Stand nach der Qualitätsrunde (29.11.2026)
 
 **Stand:** Branch `qualitaetsrunde-2026-11-29` (von `main` = `2d53f8c`, R9 live). Nicht gepusht,

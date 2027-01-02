@@ -270,7 +270,7 @@ Mit „Test" ist ein automatischer Test gemeint, der vor der Korrektur rot war.
 
 | Befund | Warum nicht erledigt |
 |---|---|
-| W5 Abgleich nur beim Anmelden | Der richtige Weg (vor jedem Push ziehen, oder der Server lehnt veraltete Stände ab) ändert das Protokoll zwischen App und Server. Vorschlag unten. |
+| ~~W5 Abgleich nur beim Anmelden~~ — **erledigt 27.12.2026** (Branch `feat/abgleich-mit-revision`, siehe `architektur.md`) | Stand 29.11.: Der richtige Weg (vor jedem Push ziehen, oder der Server lehnt veraltete Stände ab) ändert das Protokoll zwischen App und Server. Vorschlag unten. |
 | W19 Audio-Fehler ohne Meldung | Braucht einen neuen Satz in der Oberfläche (Fable). |
 | W20 keine Fehlergrenze | Braucht einen neuen Screen mit Text (Fable). |
 | W21 „Hear it" während des Sendens | Was soll ein Abhören mitten in der Eingabe bedeuten? Produktfrage. |
@@ -331,7 +331,7 @@ Was hier steht, ist umgesetzt, aber nicht in der echten Umgebung geprüft:
 | Vorschlag | Aufwand | Nutzen |
 |---|---|---|
 | **Tests erzwingen:** CI-Workflow aktivieren, Schutz für `main` einschalten | klein (eine Einstellung, ein Probelauf) | Kein roter Stand mehr auf Produktion. Höchster Nutzen je Aufwand. |
-| **Abgleich mit Prüfung (W5):** vor jedem Push ziehen und zusammenlegen; der Server lehnt Stände ab, die älter sind als der gespeicherte | mittel (Client, Server, Tests) | Zwei Geräte überschreiben sich nicht mehr. |
+| ~~**Abgleich mit Prüfung (W5)**~~ (erledigt 27.12.2026): vor jedem Push ziehen und zusammenlegen; der Server lehnt Stände ab, die älter sind als der gespeicherte | mittel (Client, Server, Tests) | Zwei Geräte überschreiben sich nicht mehr. |
 | **Backup und Runbook:** regelmäßiger Export der D1-Datenbank an einen zweiten Ort, Wiederherstellung einmal proben, Rollback eines Deploys beschreiben | klein bis mittel | Die Leitlinie verlangt es; heute gibt es keinen belegten Weg zurück. |
 | **Eigene Datenbank für Vorschau-Deploys (S2)** | klein | Ein Fehler in einem Branch kann keine echten Konten mehr treffen. |
 | **Sicherheits-Header vervollständigen:** CSP mit Hash für das Inline-Skript, Einbettungsverbot, Herkunftsprüfung | klein bis mittel, mit Browser-Probe | Zweite Verteidigungslinie. |

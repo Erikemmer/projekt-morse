@@ -109,6 +109,7 @@ import {
   type Progress,
 } from '../engine/stats';
 import { streakStanding, type StreakStanding } from '../engine/streak';
+import { adoptMerged } from '../engine/sync';
 import { computeTiming } from '../engine/timing';
 import { About } from './About';
 import { Account } from './Account';
@@ -295,10 +296,15 @@ export function App() {
   useEffect(() => {
     if (!sessionFinished) return;
     saveProgressNow(session.progress);
-    // Ein Stand kommt nur zurueck, wenn der Push einen ausstehenden Abgleich
-    // nachgeholt hat -- dann zieht die Sitzung nach, wie nach dem Anmelden.
-    void pushProgress(session.progress).then((merged) => {
-      if (merged !== undefined) setSession((current) => ({ ...current, progress: merged }));
+    // Ein Stand kommt nur zurueck, wenn mit dem Konto zusammengelegt wurde.
+    // Bis dahin kann schon die naechste Sitzung laufen: ihre Antworten bleiben.
+    const sent = session.progress;
+    void pushProgress(sent).then((merged) => {
+      if (merged === undefined) return;
+      setSession((current) => ({
+        ...current,
+        progress: adoptMerged(current.progress, sent, merged),
+      }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionFinished]);
