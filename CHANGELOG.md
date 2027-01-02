@@ -4,6 +4,22 @@ Was sich für Nutzer und für Mitwirkende geändert hat, neueste Einträge zuers
 ausführlichen Rundenprotokolle stehen in [`HANDOVER.md`](./HANDOVER.md); dieses Changelog
 beginnt mit der Qualitätsrunde vom 29.11.2026.
 
+## Unveröffentlicht — Abgleich zwischen Geräten 27.12.2026
+
+Branch `feat/abgleich-mit-revision`, baut auf der Qualitätsrunde auf.
+
+### Behoben — Datenverlust
+- Zwei angemeldete Geräte überschrieben sich gegenseitig den Kontostand. Der Server nimmt
+  einen Stand jetzt nur an, wenn das Gerät den gespeicherten gesehen hat; sonst legt die App
+  beide zusammen und schiebt neu (Befund W5).
+- Ein Abgleich stempelt den Stand nicht mehr als „gerade gelernt".
+- Antworten, die während eines laufenden Abgleichs dazukommen, bleiben erhalten.
+
+### Geändert
+- `PUT /api/progress` verlangt das Feld `base` (`409` bei veraltetem Stand, `428` ohne). Eine
+  noch offene alte App-Fassung gleicht erst nach dem Neuladen wieder ab; lokal geht nichts
+  verloren. Keine Datenbank-Migration.
+
 ## Unveröffentlicht — Qualitätsrunde 29.11.2026
 
 Branch `qualitaetsrunde-2026-11-29`. Befunde und offene Punkte:

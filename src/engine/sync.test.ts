@@ -18,7 +18,14 @@ import {
   type Progress,
   type SendCharacterRecord,
 } from './stats';
-import { emptySnapshot, learningRevision, mergeProgress, type Snapshot } from './sync';
+import {
+  adoptMerged,
+  emptySnapshot,
+  learningRevision,
+  mergeProgress,
+  mergeSnapshots,
+  type Snapshot,
+} from './sync';
 
 function record(attempts: number, hits: number, reactions: number[] = [1]): CharacterRecord {
   return { attempts, hits, recentReactions: reactions };
@@ -498,5 +505,44 @@ describe('Tempo-Niveau', () => {
   it('ändert die Lern-Kennung nicht -- ein Tempo ist kein Lernfortschritt', () => {
     const base = fullProgress();
     expect(learningRevision({ ...base, effectiveWpm: 19 })).toBe(learningRevision(base));
+  });
+});
+
+describe('mergeSnapshots', () => {
+  it('ist so alt wie der juengere Stand, nicht so alt wie der Abgleich', () => {
+    const practised = { characters: { K: record(3, 3) } };
+    expect(mergeSnapshots(snapshot(practised, 100), snapshot(practised, 700)).updatedAt).toBe(700);
+  });
+
+  it('zaehlt einen Stand ohne Versuche nicht als juenger', () => {
+    const remote = snapshot({ characters: { K: record(3, 3) } }, 100);
+    expect(mergeSnapshots(snapshot({}, 900), remote).updatedAt).toBe(100);
+  });
+});
+
+describe('adoptMerged', () => {
+  const sent = progress({ characters: { K: record(5, 5) }, recentAnswers: [true] });
+  const merged = progress({
+    characters: { K: record(5, 5), M: record(9, 8) },
+    recentAnswers: [false, false],
+  });
+
+  it('uebernimmt den zusammengelegten Stand, wenn nichts dazukam', () => {
+    expect(adoptMerged(sent, sent, merged)).toBe(merged);
+  });
+
+  it('laesst ihn auch fuehren, wenn nur eine neue Sitzung begonnen wurde', () => {
+    const next = progress({ ...sent, sessionsStarted: 4 });
+    const result = adoptMerged(next, sent, merged);
+    expect(result.recentAnswers).toEqual([false, false]);
+    expect(result.sessionsStarted).toBe(4);
+  });
+
+  it('behaelt Antworten, die waehrend des Abgleichs dazukamen', () => {
+    const next = progress({ characters: { K: record(6, 6) }, recentAnswers: [true, true] });
+    const result = adoptMerged(next, sent, merged);
+    expect(result.characters.K).toEqual(record(6, 6));
+    expect(result.characters.M).toEqual(record(9, 8));
+    expect(result.recentAnswers).toEqual([true, true]);
   });
 });

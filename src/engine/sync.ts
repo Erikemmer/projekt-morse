@@ -170,6 +170,36 @@ export function mergeProgress(local: Snapshot, remote: Snapshot): Progress {
 }
 
 /**
+ * Wie `mergeProgress`, samt der Zeit, die zum Ergebnis gehoert.
+ *
+ * Zusammenlegen ist kein Lernen: das Ergebnis ist so alt wie der juengere der
+ * beiden Staende, nicht so alt wie der Abgleich. Sonst gaelte ein Geraet, das
+ * nur abgeglichen hat, als das zuletzt geuebte.
+ */
+export function mergeSnapshots(local: Snapshot, remote: Snapshot): Snapshot {
+  return {
+    progress: mergeProgress(local, remote),
+    updatedAt: Math.max(effectiveUpdatedAt(local), effectiveUpdatedAt(remote)),
+  };
+}
+
+/**
+ * Einen zusammengelegten Stand in eine Sitzung holen, die inzwischen weiterlief.
+ *
+ * Der Abgleich dauert so lange wie das Netz, und geuebt wird waehrenddessen
+ * weiter. `sent` ist der Stand, mit dem er losging: hat sich seither nichts
+ * gelernt, fuehrt der zusammengelegte Stand, sonst der laufende.
+ */
+export function adoptMerged(current: Progress, sent: Progress, merged: Progress): Progress {
+  if (current === sent) return merged;
+  const learnedSince = learningRevision(current) !== learningRevision(sent);
+  return mergeProgress(
+    { progress: current, updatedAt: learnedSince ? 2 : 0 },
+    { progress: merged, updatedAt: 1 },
+  );
+}
+
+/**
  * Pro Zeichen der Datensatz mit mehr Versuchen -- als Ganzes. Bei Gleichstand
  * (auch bei zwei leeren Datensätzen) der lokale.
  */

@@ -20,9 +20,9 @@
  * Versionshuerde.
  */
 
-import { emptySnapshot, mergeProgress, type Snapshot } from '../engine/sync';
+import { emptySnapshot, mergeSnapshots, type Snapshot } from '../engine/sync';
 import { parseProgress, type Progress } from '../engine/stats';
-import { loadProgress, loadProgressStamp, saveProgressNow } from './progressStorage';
+import { loadProgress, loadProgressStamp, saveMergedProgress } from './progressStorage';
 
 /**
  * Was lokal ueber das Konto bekannt ist.
@@ -37,6 +37,12 @@ export interface AccountRecord {
   readonly linked: boolean;
   /** Wann der letzte Abgleich geklappt hat, in Millisekunden. 0 = noch nie. */
   readonly lastSyncedAt: number;
+  /**
+   * Die Revision des Kontostandes, den dieses Geraet zuletzt gesehen hat. Fehlt
+   * sie (nie abgeglichen, oder ein Merker von vor dieser Regel), wird vor dem
+   * naechsten Push zusammengelegt.
+   */
+  readonly revision?: string;
 }
 
 const ACCOUNT_KEY = 'projekt-morse:account';
@@ -55,7 +61,7 @@ export function loadAccount(): AccountRecord {
       typeof parsed.lastSyncedAt === 'number' && Number.isFinite(parsed.lastSyncedAt)
         ? parsed.lastSyncedAt
         : 0;
-    return { linked: parsed.linked === true, lastSyncedAt };
+    return { linked: parsed.linked === true, lastSyncedAt, revision: revisionIn(parsed) };
   } catch {
     return SIGNED_OUT;
   }
@@ -234,32 +240,54 @@ async function syncAfterSignIn(): Promise<Progress> {
 }
 
 /**
+ * Wie oft ein Abgleich neu ansetzt, wenn ihm ein anderes Geraet zuvorkommt.
+ * Danach bleibt er aus und wird beim naechsten Push nachgeholt.
+ */
+const RECONCILE_ATTEMPTS = 3;
+
+/**
  * Ziehen, zusammenlegen, lokal schreiben, zurueckschieben.
  *
- * Ohne den Kontostand passiert **nichts**: kein Schreiben, kein Push. Der
- * Server ersetzt beim Push den ganzen Stand -- wer ihn nicht vorher gesehen
- * hat, wuerde ihn ueberschreiben (CLAUDE.md 4: Persistenz verliert nichts).
+ * Ohne den Kontostand passiert **nichts**: kein Schreiben, kein Push. Wer ihn
+ * nicht gesehen hat, darf ihn nicht ersetzen (CLAUDE.md 4: Persistenz verliert
+ * nichts) -- und der Server liesse es auch nicht zu.
+ *
+ * Schreibt ein anderes Geraet zwischen Ziehen und Schieben, lehnt der Server
+ * ab, und die Runde beginnt mit dessen Stand von vorn.
  */
 async function reconcile(): Promise<Progress | 'unreachable' | 'unauthorised'> {
-  const local: Snapshot = { progress: loadProgress(), updatedAt: loadProgressStamp() };
+  let merged: Progress | undefined;
 
-  const pulled = await pull();
-  if (pulled === 'unreachable' || pulled === 'unauthorised') return pulled;
+  for (let attempt = 0; attempt < RECONCILE_ATTEMPTS; attempt += 1) {
+    const pulled = await pull();
+    if (pulled === 'unreachable' || pulled === 'unauthorised') {
+      if (merged === undefined) return pulled;
+      break;
+    }
 
-  const remote: Snapshot =
-    pulled.blob === null
-      ? emptySnapshot()
-      : { progress: parseProgress(pulled.blob), updatedAt: pulled.updatedAt };
+    // Erst jetzt lesen: waehrend des Abrufs kann weitergeuebt worden sein.
+    // Zwischen hier und dem Schreiben liegt kein `await`.
+    const local: Snapshot = { progress: loadProgress(), updatedAt: loadProgressStamp() };
+    const remote: Snapshot =
+      pulled.blob === null
+        ? emptySnapshot()
+        : { progress: parseProgress(pulled.blob), updatedAt: pulled.updatedAt };
+    const snapshot = mergeSnapshots(local, remote);
+    saveMergedProgress(snapshot);
+    merged = snapshot.progress;
 
-  const merged = mergeProgress(local, remote);
-  saveProgressNow(merged);
+    // Der zusammengelegte Stand geht sofort zurueck: sonst waere der Server der
+    // einzige Ort, an dem er *nicht* steht, und das naechste Geraet wuerde
+    // wieder gegen den alten mergen.
+    const pushed = await push(merged, pulled.revision);
+    if (pushed === 'conflict') continue;
+    if (failed(pushed)) break;
+    saveSynced(pushed);
+    return merged;
+  }
 
-  // Der zusammengelegte Stand geht sofort zurueck: sonst waere der Server der
-  // einzige Ort, an dem er *nicht* steht, und das naechste Geraet wuerde
-  // wieder gegen den alten mergen.
-  const pushed = await push(merged);
-  saveAccount(failed(pushed) ? NEVER_SYNCED : { linked: true, lastSyncedAt: Date.now() });
-  return merged;
+  saveAccount(NEVER_SYNCED);
+  return merged ?? 'unreachable';
 }
 
 /**
@@ -269,46 +297,65 @@ async function reconcile(): Promise<Progress | 'unreachable' | 'unauthorised'> {
  * Ergebnis in der UI, kein Modal. Wer offline uebt, uebt offline; der naechste
  * Push holt auf.
  *
- * Nur die 401 hat eine Folge: dann ist die Sitzung abgelaufen, und die App
- * darf nicht weiter behaupten, sie sei verbunden.
+ * Der Push nennt die Revision, die dieses Geraet zuletzt gesehen hat. Stimmt
+ * sie noch, war kein anderes Geraet dazwischen und es bleibt bei einem Aufruf.
+ * Lehnt der Server ab, wird zusammengelegt.
  *
- * Hat dieses Geraet den Kontostand noch nie gesehen (der Abruf nach dem
- * Anmelden kam nicht durch), wird der Abgleich hier **nachgeholt** statt
- * blind geschoben. Dann -- und nur dann -- kommt ein Stand zurueck: der
- * zusammengelegte, den die laufende Sitzung uebernehmen muss. Vorausgesetzt
- * ist, dass der Aufrufer `progress` schon geschrieben hat; der Abgleich liest
- * den lokalen Stand aus dem Speicher.
+ * **Bewusst nicht vor jedem Push zusammenlegen:** der Merge nimmt beim Tempo
+ * das Maximum (engine/sync.ts). Wer es in den Einstellungen zuruecksetzt,
+ * bekaeme es sonst mit nur einem Geraet nach jeder Sitzung zurueck.
+ *
+ * Kennt dieses Geraet keine Revision (der Abruf nach dem Anmelden kam nicht
+ * durch, oder der Merker stammt aus einer aelteren Fassung), wird der Abgleich
+ * hier nachgeholt.
+ *
+ * Ein Stand kommt nur zurueck, wenn zusammengelegt wurde; die laufende Sitzung
+ * muss ihn dann uebernehmen. Vorausgesetzt ist, dass der Aufrufer `progress`
+ * schon geschrieben hat; der Abgleich liest den lokalen Stand aus dem Speicher.
  */
 export async function pushProgress(progress: Progress): Promise<Progress | undefined> {
   const account = loadAccount();
   if (!account.linked) return undefined;
 
-  if (account.lastSyncedAt === 0) {
-    const merged = await reconcile();
-    if (merged === 'unauthorised') saveAccount(SIGNED_OUT);
-    return typeof merged === 'string' ? undefined : merged;
+  if (account.lastSyncedAt > 0 && account.revision !== undefined) {
+    const result = await push(progress, account.revision);
+    if (result === 'unauthorised') {
+      saveAccount(SIGNED_OUT);
+      return undefined;
+    }
+    if (!failed(result)) saveSynced(result);
+    if (result !== 'conflict') return undefined;
   }
 
-  const result = await push(progress);
-  if (result === 'unauthorised') {
-    saveAccount(SIGNED_OUT);
-    return undefined;
-  }
-  if (!failed(result)) saveAccount({ linked: true, lastSyncedAt: Date.now() });
-  return undefined;
+  const merged = await reconcile();
+  if (merged === 'unauthorised') saveAccount(SIGNED_OUT);
+  return typeof merged === 'string' ? undefined : merged;
 }
 
-function push(progress: Progress): Promise<RequestResult> {
+/** Nach einem gelungenen Push: Zeit und Revision, die der Server vergeben hat. */
+function saveSynced(pushed: unknown): void {
+  saveAccount({ linked: true, lastSyncedAt: Date.now(), revision: revisionIn(pushed) });
+}
+
+function push(progress: Progress, base: string | null): Promise<RequestResult> {
   return request('/api/progress', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ blob: progress, updatedAt: loadProgressStamp() || Date.now() }),
+    body: JSON.stringify({ blob: progress, updatedAt: loadProgressStamp() || Date.now(), base }),
   });
+}
+
+/** Die Revision aus einem Rumpf. Fehlt sie, gilt der Kontostand als ungesehen. */
+function revisionIn(body: unknown): string | undefined {
+  const revision = (body as { revision?: unknown } | null)?.revision;
+  return typeof revision === 'string' ? revision : undefined;
 }
 
 interface PulledProgress {
   blob: unknown;
   updatedAt: number;
+  /** `null`: das Konto hat noch keinen Stand. */
+  revision: string | null;
 }
 
 async function pull(): Promise<PulledProgress | 'unreachable' | 'unauthorised'> {
@@ -323,13 +370,14 @@ async function pull(): Promise<PulledProgress | 'unreachable' | 'unauthorised'> 
   return {
     blob: body.blob ?? null,
     updatedAt: typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) ? body.updatedAt : 0,
+    revision: revisionIn(result) ?? null,
   };
 }
 
 // --- fetch, einmal umwickelt -------------------------------------------
 
 /**
- * Wie ein Aufruf schiefgehen kann. Vier Faelle, weil die Aufrufer vier
+ * Wie ein Aufruf schiefgehen kann. Fuenf Faelle, weil die Aufrufer fuenf
  * unterscheiden muessen -- und weil ein falsch zusammengefasster Fall eine
  * falsche Zeile auf dem Bildschirm ergibt (CLAUDE.md 2.6).
  */
@@ -346,12 +394,14 @@ type Failure =
   | 'unavailable'
   /** Keine gueltige Sitzung (401). */
   | 'unauthorised'
+  /** Der Stand auf dem Server ist ein anderer als der, auf dem man aufbaut (409). */
+  | 'conflict'
   /** Der Server hat die Anfrage abgelehnt (4xx) -- oder der Rumpf war Muell. */
   | 'rejected';
 
 type RequestResult = unknown | Failure;
 
-const FAILURES: readonly Failure[] = ['unreachable', 'unavailable', 'unauthorised', 'rejected'];
+const FAILURES: readonly Failure[] = ['unreachable', 'unavailable', 'unauthorised', 'conflict', 'rejected'];
 
 /** Ob ein Ergebnis ein Fehlschlag ist -- statt an vier Stellen vier Vergleiche. */
 function failed(result: RequestResult): result is Failure {
@@ -376,6 +426,7 @@ async function request(path: string, init: RequestInit): Promise<RequestResult> 
   }
 
   if (response.status === 401) return 'unauthorised';
+  if (response.status === 409) return 'conflict';
   if (response.status === 204) return null;
   // 5xx vor dem allgemeinen Fall: das ist unser eigener Server, der klemmt,
   // keine abgelehnte Anfrage.
